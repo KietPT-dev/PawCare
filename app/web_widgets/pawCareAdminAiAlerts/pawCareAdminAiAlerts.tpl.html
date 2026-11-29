@@ -3,7 +3,7 @@
     <div class="pc-page-head-main">
       <div class="pc-eyebrow">PAWCARE · GIÁM SÁT RỦI RO AI (HỖ TRỢ QUYẾT ĐỊNH)</div>
       <h1 class="pc-page-title">Cảnh báo AI</h1>
-      <p class="pc-page-desc">Rà soát các sự kiện thanh toán, ví và rút tiền được mô hình chấm điểm rủi ro. Chỉ hỗ trợ quyết định của Admin; không tự khóa tài khoản hay hoàn tiền.</p>
+      <p class="pc-page-desc">Rà soát các sự kiện thanh toán, ví và rút tiền được mô hình chấm điểm rủi ro. Chỉ hỗ trợ quyết định của Admin; không tự khóa tài khoản, thay đổi số dư hay hoàn tiền.</p>
     </div>
     <div class="pc-page-actions">
       <button type="button" class="pc-btn" ng-click="ctrl.go('ai-recommendations')">Khuyến nghị vận hành AI</button>
@@ -119,7 +119,7 @@
             <th>Thời điểm</th>
             <th>Loại sự kiện</th>
             <th>Tham chiếu an toàn</th>
-            <th>Điểm rủi ro</th>
+            <th>Điểm rủi ro / Confidence</th>
             <th>Mức rủi ro</th>
             <th>Trạng thái review</th>
             <th>Tóm tắt giải thích</th>
@@ -142,19 +142,20 @@
             </td>
             <td style="min-width:120px;">
               <div class="pc-num" style="font-weight:700;color:#0B3557;">{{ctrl.formatScore(item.risk_score)}}</div>
+              <div class="pc-cell-sub">Confidence: {{ctrl.formatConfidence(item.confidence)}}</div>
               <div class="pc-progress-track" style="margin-top:5px;">
                 <div class="pc-progress-fill" ng-style="{'width': ctrl.scorePercent(item.risk_score) + '%', 'background': ctrl.scoreBarColor(item.risk_level)}"></div>
               </div>
             </td>
             <td>
-              <span ng-class="ctrl.statusClass(item.risk_level)"><span class="pc-badge-dot"></span>{{item.risk_level}}</span>
+              <span ng-class="ctrl.statusClass(item.risk_level)"><span class="pc-badge-dot"></span>{{ctrl.unknown(item.risk_level)}}</span>
             </td>
             <td>
               <span ng-class="ctrl.statusClass(item.review_status)"><span class="pc-badge-dot"></span>{{ctrl.statusLabel(item.review_status)}}</span>
               <span class="pc-cell-sub" ng-if="item.reviewed_at">{{ctrl.formatDateTime(item.reviewed_at)}}</span>
             </td>
             <td style="max-width:280px;">
-              <span class="pc-truncate-2" title="{{item.explanation_summary}}">{{item.explanation_summary || 'Không có mô tả chi tiết.'}}</span>
+              <span class="pc-truncate-2" title="{{item.explanation_summary}}">{{item.explanation_summary || 'Chưa có dữ liệu explanation.'}}</span>
               <span class="pc-cell-sub" ng-if="item.reviewer_note">Ghi chú: {{item.reviewer_note}}</span>
             </td>
             <td class="pc-text-right">
@@ -212,14 +213,18 @@
           <div class="pc-desc-grid" style="margin-bottom:14px;">
             <div class="pc-desc-item">
               <div class="pc-desc-label">Mô hình / Phiên bản</div>
-              <div class="pc-desc-val">{{ctrl.selectedDetail.model_name || '—'}} <span class="pc-badge pc-badge--neutral" style="margin-left:4px;">{{ctrl.selectedDetail.model_version || '—'}}</span></div>
+              <div class="pc-desc-val">{{ctrl.unknown(ctrl.selectedDetail.model_name)}} <span class="pc-badge pc-badge--neutral" style="margin-left:4px;">{{ctrl.unknown(ctrl.selectedDetail.model_version)}}</span></div>
             </div>
             <div class="pc-desc-item">
               <div class="pc-desc-label">Điểm rủi ro &amp; Mức độ</div>
               <div class="pc-desc-val" style="display:flex;align-items:center;gap:8px;">
                 <span class="pc-num" style="font-size:16px;">{{ctrl.formatScore(ctrl.selectedDetail.risk_score)}}</span>
-                <span ng-class="ctrl.statusClass(ctrl.selectedDetail.risk_level)"><span class="pc-badge-dot"></span>{{ctrl.selectedDetail.risk_level}}</span>
+                <span ng-class="ctrl.statusClass(ctrl.selectedDetail.risk_level)"><span class="pc-badge-dot"></span>{{ctrl.unknown(ctrl.selectedDetail.risk_level)}}</span>
               </div>
+            </div>
+            <div class="pc-desc-item">
+              <div class="pc-desc-label">Confidence</div>
+              <div class="pc-desc-val pc-num">{{ctrl.formatConfidence(ctrl.selectedDetail.confidence)}}</div>
             </div>
             <div class="pc-desc-item">
               <div class="pc-desc-label">Loại giao dịch &amp; Tham chiếu</div>
@@ -234,8 +239,17 @@
             </div>
             <div class="pc-desc-item pc-desc-item--full">
               <div class="pc-desc-label">Tóm tắt giải thích (Explanation Summary)</div>
-              <div class="pc-desc-val" style="font-weight:500;white-space:pre-wrap;">{{ctrl.selectedDetail.explanation_summary || 'Không có tóm tắt giải thích.'}}</div>
+              <div class="pc-desc-val" style="font-weight:500;white-space:pre-wrap;">{{ctrl.selectedDetail.explanation_summary || 'Chưa có dữ liệu explanation.'}}</div>
+              <div class="pc-cell-sub" style="margin-top:5px;">Explanation chỉ nêu tín hiệu để hỗ trợ rà soát; không phải bằng chứng gian lận.</div>
             </div>
+          </div>
+
+          <div class="pc-alert" ng-if="ctrl.isLowConfidence(ctrl.selectedDetail)" style="background:#FFFBEB;border-color:#FDE68A;color:#92400E;margin-top:0;">
+            <span><strong>Confidence thấp:</strong> Chưa đủ lịch sử giao dịch, không phải kết luận rủi ro. Cần đối chiếu thủ công trước khi ghi nhận.</span>
+          </div>
+
+          <div class="pc-alert" ng-if="ctrl.isHighLowConfidence(ctrl.selectedDetail)" style="background:#FFF1F2;border-color:#FECDD3;color:#9F1239;margin-top:0;">
+            <span><strong>Ưu tiên xử lý:</strong> HIGH nhưng confidence thấp — ưu tiên Dismiss sau khi ghi chú “false positive do thiếu baseline” nếu kiểm tra thủ công không phát hiện vấn đề.</span>
           </div>
 
           <h4 style="margin:0 0 8px;font-size:13px;font-weight:700;color:#0B3557;">Metadata đầu vào an toàn (Allow-listed Features)</h4>
@@ -255,7 +269,7 @@
           <div class="pc-alert" ng-if="ctrl.pendingDecision" style="margin-top:14px;margin-bottom:0;flex-wrap:wrap;">
             <div style="flex:1;min-width:220px;">
               <strong>Xác nhận ghi nhận trạng thái {{ctrl.pendingDecision}} cho cảnh báo #{{ctrl.selectedDetail.id}}?</strong>
-              <div class="pc-cell-sub" style="margin-top:2px;">Chỉ lưu trạng thái duyệt và ghi chú kiểm toán; không thay đổi số dư hay trạng thái tài khoản.</div>
+              <div class="pc-cell-sub" style="margin-top:2px;">Đây là thao tác ghi nhận thủ công. Chỉ lưu trạng thái duyệt và ghi chú kiểm toán; không thay đổi số dư, booking hoặc khóa tài khoản.</div>
             </div>
             <div style="display:flex;gap:8px;">
               <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.cancelDecision()" ng-disabled="ctrl.saving">Hủy</button>
@@ -270,7 +284,7 @@
       <div class="pc-modal-foot" style="flex-wrap:wrap;justify-content:space-between;">
         <button type="button" class="pc-btn" ng-click="ctrl.closeDetail()" ng-disabled="ctrl.saving">Đóng</button>
         <div style="display:flex;gap:8px;flex-wrap:wrap;" ng-if="ctrl.selectedDetail && !ctrl.pendingDecision">
-          <button type="button" class="pc-btn pc-btn--danger" ng-click="ctrl.chooseDecision('DISMISSED')" ng-disabled="ctrl.saving">Bỏ qua (DISMISSED)</button>
+          <button type="button" class="pc-btn pc-btn--danger" ng-click="ctrl.chooseDecision('DISMISSED')" ng-disabled="ctrl.saving">{{ctrl.isHighLowConfidence(ctrl.selectedDetail) ? 'Ưu tiên Bỏ qua (DISMISSED)' : 'Bỏ qua (DISMISSED)'}}</button>
           <button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.chooseDecision('REVIEWED')" ng-disabled="ctrl.saving">Đánh dấu REVIEWED</button>
         </div>
       </div>
