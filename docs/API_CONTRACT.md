@@ -130,7 +130,10 @@ Each Provider includes:
 - `average_rating`: an average calculated from visible reviews;
 - `review_count`: the number of visible reviews;
 - `created_at`: scalar timestamp formatted `yyyy-MM-ddTHH:mm:ss`.
-- `cover_image_url`: optional public Provider cover image;
+- `cover_image_url`: optional public Provider cover image. The API stores and
+  returns a portable public path such as `/api/v1/media/provider-covers/<file>`;
+  browser and mobile clients must resolve a relative path against their configured
+  API origin (absolute `http`/`https` URLs remain valid);
 - `distance_km`: present for `NEAREST` only.
 
 Providers without visible reviews return `average_rating: 0` and

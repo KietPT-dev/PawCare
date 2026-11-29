@@ -24,6 +24,25 @@ export async function api(path, options = {}, token) {
 
 export const rowsOf = value => Array.isArray(value) ? value : (value?.data || [])
 
+// Covers are stored by the API as public paths (for example
+// /api/v1/media/provider-covers/cover.webp). Resolve them through the API
+// origin rather than allowing a web page host to leak into the image URL.
+export function resolveMediaUrl(value, version, apiBase = API_BASE, pageOrigin = globalThis.location?.origin) {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw) return null
+  try {
+    const absolute = /^https?:\/\//i.test(raw)
+    const base = new URL(apiBase, pageOrigin || 'http://pawcare.local')
+    const url = absolute ? new URL(raw) : raw.startsWith('/')
+      ? new URL(raw, base.origin)
+      : new URL(raw.replace(/^\/+/, ''), `${base.origin}/`)
+    if (version) url.searchParams.set('v', String(version))
+    return url.toString()
+  } catch (_) {
+    return null
+  }
+}
+
 // XMLHttpRequest exposes upload progress; FormData lets the browser set the
 // multipart boundary (setting Content-Type here would break the request).
 export function uploadFile(path, file, token, onProgress) {
