@@ -1,9 +1,6 @@
-TRANSACTION_COLUMNS = [
-    "transaction_id", "profile_id", "transaction_type", "amount", "occurred_at",
-    "hour_of_day", "day_of_week", "account_age_days", "transaction_count_10m",
-    "transaction_count_1h", "transaction_count_24h", "amount_sum_24h",
-    "prior_failed_attempts", "is_synthetic", "scenario",
-]
-TRANSACTION_TYPES = ["DEPOSIT", "ESCROW_HOLD", "ESCROW_RELEASE", "PROVIDER_PAYOUT", "WITHDRAWAL", "BOOKING_PAYMENT"]
-SCENARIOS = ["NORMAL", "HIGH_AMOUNT", "BURST_ACTIVITY", "RAPID_WITHDRAWAL", "NEW_ACCOUNT_HIGH_VALUE", "NIGHT_UNUSUAL", "REPEATED_AMOUNT"]
-FEATURE_COLUMNS = ["amount", "hour_of_day", "day_of_week", "account_age_days", "transaction_count_10m", "transaction_count_1h", "transaction_count_24h", "amount_sum_24h", "prior_failed_attempts"]
+"""Contract V2 schema and local-only derived risk features."""
+SCHEMA_VERSION = "2"
+RAW_COLUMNS = ["transaction_id", "amount_vnd", "amount_log", "is_booking_escrow", "account_age_days", "prior_payment_count", "customer_median_amount_30d", "amount_to_customer_median_ratio", "has_customer_baseline", "service_expected_price", "amount_to_service_price_ratio", "transaction_count_10m", "transaction_count_1h", "transaction_count_24h", "amount_sum_24h_before", "minutes_since_previous_payment", "prior_failed_attempts", "hour_of_day", "day_of_week", "payment_context", "is_synthetic", "scenario"]
+# Raw amountVnd is intentionally excluded: VND magnitude must not dominate.
+FEATURE_COLUMNS = ["amount_log", "amount_to_customer_median_ratio", "amount_to_service_price_ratio", "transaction_count_10m", "transaction_count_1h", "transaction_count_24h", "amount_sum_24h_before_log", "minutes_since_previous_payment_log", "prior_failed_attempts", "hour_of_day", "day_of_week", "is_booking_escrow"]
+API_TO_RAW = {"amountVnd":"amount_vnd", "amountLog":"amount_log", "isBookingEscrow":"is_booking_escrow", "accountAgeDays":"account_age_days", "priorPaymentCount":"prior_payment_count", "customerMedianAmount30d":"customer_median_amount_30d", "amountToCustomerMedianRatio":"amount_to_customer_median_ratio", "hasCustomerBaseline":"has_customer_baseline", "serviceExpectedPrice":"service_expected_price", "amountToServicePriceRatio":"amount_to_service_price_ratio", "transactionCount10m":"transaction_count_10m", "transactionCount1h":"transaction_count_1h", "transactionCount24h":"transaction_count_24h", "amountSum24hBefore":"amount_sum_24h_before", "minutesSincePreviousPayment":"minutes_since_previous_payment", "priorFailedAttempts":"prior_failed_attempts", "hourOfDay":"hour_of_day", "dayOfWeek":"day_of_week", "paymentContext":"payment_context"}

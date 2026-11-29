@@ -28,7 +28,7 @@ if [ ! -x "$AI_DIR/.venv/bin/python" ]; then
   echo "AI virtual environment is missing. Run: cd '$AI_DIR' && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
   exit 1
 fi
-if [ ! -f "$AI_DIR/models/isolation_forest.joblib" ]; then
+if [ ! -f "$AI_DIR/models/isolation_forest_v2.joblib" ]; then
   echo "AI model is missing. Run: cd '$AI_DIR' && PYTHONPATH=src .venv/bin/python scripts/train_risk.py"
   exit 1
 fi
