@@ -304,15 +304,27 @@
   }
 
   var SAFE_RISK_FEATURES = {
-    amount: 'Giá trị giao dịch',
+    amountVnd: 'Giá trị giao dịch (VND)',
+    amountLog: 'Giá trị giao dịch đã chuẩn hóa',
+    isBookingEscrow: 'Cờ thanh toán booking (Escrow)',
     hourOfDay: 'Giờ trong ngày',
     dayOfWeek: 'Ngày trong tuần',
     accountAgeDays: 'Tuổi tài khoản (ngày)',
+    priorPaymentCount: 'Số lần thanh toán trước đó',
+    customerMedianAmount30d: 'Trung vị giao dịch 30 ngày',
+    amountToCustomerMedianRatio: 'Tỷ lệ với trung vị khách hàng',
+    hasCustomerBaseline: 'Đã có baseline khách hàng',
+    serviceExpectedPrice: 'Giá dịch vụ kỳ vọng',
+    amountToServicePriceRatio: 'Tỷ lệ với giá dịch vụ',
     transactionCount10m: 'Số GD trong 10 phút',
     transactionCount1h: 'Số GD trong 1 giờ',
     transactionCount24h: 'Số GD trong 24 giờ',
-    amountSum24h: 'Tổng tiền GD 24 giờ',
+    amountSum24hBefore: 'Tổng tiền GD trước đó trong 24 giờ',
+    minutesSincePreviousPayment: 'Phút từ lần thanh toán trước',
     priorFailedAttempts: 'Số lần thất bại trước đó',
+    paymentContext: 'Bối cảnh giao dịch',
+    amount: 'Giá trị giao dịch',
+    amountSum24h: 'Tổng tiền GD 24 giờ',
     eventAgeSeconds: 'Độ trễ sự kiện (giây)'
   };
 

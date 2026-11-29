@@ -20,16 +20,29 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
   vm.pendingDecision = '';
   vm.stats = { total: 0, open: 0, high: 0, reviewed: 0 };
 
-  vm.formatDateTime = function (v) { return U.formatDateTime ? U.formatDateTime(v) : String(v || '—'); };
-  vm.statusLabel = function (s) { return U.statusLabel ? U.statusLabel(s) : (s || '—'); };
+  vm.unknown = function (v, fallback) {
+    return v === null || v === undefined || v === '' ? (fallback || 'Không có dữ liệu') : v;
+  };
+  vm.formatDateTime = function (v) { return v ? (U.formatDateTime ? U.formatDateTime(v) : String(v)) : 'Chưa có dữ liệu'; };
+  vm.statusLabel = function (s) { return s ? (U.statusLabel ? U.statusLabel(s) : s) : 'Chưa có dữ liệu'; };
   vm.statusClass = function (s) { return U.statusClass ? U.statusClass(s) : 'pc-badge'; };
-  vm.safeRef = function (t, id) { return U.safeAiRef ? U.safeAiRef(t, id) : ((t || 'REF') + '-#' + (id || '—')); };
+  vm.safeRef = function (t, id) {
+    if (id === null || id === undefined || id === '') return 'Chưa có tham chiếu an toàn';
+    return U.safeAiRef ? U.safeAiRef(t, id) : ((t || 'REF') + '-#' + id);
+  };
   vm.go = function (token) { if (U.navigate) U.navigate(token); };
 
   vm.formatScore = function (val) {
-    if (val === null || val === undefined || val === '') return '—';
+    if (val === null || val === undefined || val === '') return 'Chưa có dữ liệu';
     var n = Number(val);
-    return isNaN(n) ? '—' : n.toFixed(4);
+    return isNaN(n) ? 'Chưa có dữ liệu' : n.toFixed(4);
+  };
+
+  vm.formatConfidence = function (val) {
+    if (val === null || val === undefined || val === '') return 'Chưa có dữ liệu';
+    var n = Number(val);
+    if (!isNaN(n)) return (n * 100).toFixed(1) + '%';
+    return String(val);
   };
 
   vm.scorePercent = function (val) {
@@ -46,10 +59,10 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
   };
 
   vm.eventLabel = function (item) {
-    if (!item) return '—';
+    if (!item) return 'Chưa xác định bối cảnh giao dịch';
     if (item.payment_context === 'BOOKING_ESCROW_PAYMENT') return 'Thanh toán booking (Escrow)';
     if (item.payment_context === 'WALLET_TOP_UP') return 'Nạp tiền ví';
-    return vm.statusLabel(item.aggregate_type);
+    return 'Chưa xác định bối cảnh giao dịch';
   };
 
   function unwrapDetail(raw) {
@@ -59,6 +72,30 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
     if (raw && raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)) return raw.data;
     return raw || {};
   }
+
+  function mergeDetailWithRow(detail, row) {
+    var merged = {};
+    var selected = row || {};
+    var resolved = unwrapDetail(detail);
+    Object.keys(selected).forEach(function (key) { merged[key] = selected[key]; });
+    Object.keys(resolved).forEach(function (key) {
+      if (resolved[key] !== null && resolved[key] !== undefined && resolved[key] !== '') merged[key] = resolved[key];
+    });
+    return merged;
+  }
+
+  vm.isLowConfidence = function (item) {
+    if (!item) return false;
+    var explicit = String(item.confidence_level || item.confidenceLevel || '').toUpperCase();
+    if (explicit === 'LOW') return true;
+    if (String(item.confidence || '').toUpperCase() === 'LOW') return true;
+    var confidence = Number(item.confidence);
+    return !isNaN(confidence) && confidence < 0.5;
+  };
+
+  vm.isHighLowConfidence = function (item) {
+    return String((item || {}).risk_level || '').toUpperCase() === 'HIGH' && vm.isLowConfidence(item);
+  };
 
   function notifyBadgesDirty() {
     try {
@@ -146,10 +183,10 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
       params: { id: id },
       withCredentials: true
     }).then(function (r) {
-      var d = r.data || {};
-      vm.selectedDetail = d;
-      vm.reviewerNote = d.reviewer_note || '';
-      vm.safeFeatures = U.safeRiskFeatures ? U.safeRiskFeatures(d.feature_snapshot) : [];
+      var d = unwrapDetail(r.data);
+      vm.selectedDetail = mergeDetailWithRow(d, vm.selected);
+      vm.reviewerNote = vm.selectedDetail.reviewer_note || '';
+      vm.safeFeatures = U.safeRiskFeatures ? U.safeRiskFeatures(vm.selectedDetail.feature_snapshot) : [];
     }, function (r) {
       vm.detailError = errText(r, 'Không thể tải chi tiết cảnh báo AI.');
     }).finally(function () { vm.detailLoading = false; });

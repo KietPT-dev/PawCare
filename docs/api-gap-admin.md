@@ -48,12 +48,20 @@ The `pawcare_api` permission must be assigned to the Bonita Administrator profil
   recommendation `payload`, reviewer display name, safe risk-score pagination
   metadata and summary counts. They are read/review tools only: they cannot
   block a payment, alter a wallet, or apply an index/partition change.
+- The AI-risk adapter must expose the V2 safe score contract used by
+  `AdminPawCareAiAlerts`: `payment_context`, `model_name`, `model_version`,
+  `risk_score`, `risk_level`, `confidence`, `explanation_summary`, review
+  fields and an allow-listed `feature_snapshot`. For payment deposits,
+  `payment_context=BOOKING_ESCROW_PAYMENT` means a booking escrow payment;
+  `WALLET_TOP_UP` means a wallet top-up. Keep `aggregate_type` unchanged: it is
+  the filter key, not the human-facing payment label. Never add bank-account
+  values, emails, raw webhook bodies or other PII to this adapter response.
 
 ## Export/import and deployment
 
 1. Run `mvn test` at the repository root; it validates UI Designer resources and creates the Business Archive.
 2. In Bonita Studio, select **BookingService 2.0** and deploy the generated process; map `Customer`, `Provider`, and `Admin` actors to their intended groups before enabling it. The task **Đặt lịch** is mapped to `PawCareBookingRequestForm`; other unmapped workflow tasks explicitly use `NONE` until their business contracts and task forms are specified.
-3. Export the custom pages/widgets from the project or import the project resource ZIP into the target Studio. Import the REST extension ZIP before navigating to Admin pages.
+3. Build and import the REST-extension ZIP revision that exposes the V2 fields above, then export/import `pawCareAdminThemeAssets`, `pawCareAdminAiAlerts`, `AdminPawCareAiAlertsFragment`, and `AdminPawCareAiAlerts`. The widget is intentionally session-authenticated and contains no service URL or token configuration.
 4. Deploy `PawCareAdmin` application descriptor, then add/verify menu entries for Booking, Tài chính sàn, Tranh chấp and Báo cáo hội thoại.
 5. Clear the browser cache (or use a private window) and reload the Bonita portal after page/widget deployments.
 
