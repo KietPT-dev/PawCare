@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/network/pawcare_api.dart';
 import '../core/theme/app_theme.dart';
 import '../core/widgets/ui.dart';
+import '../core/state/customer_data_refresh.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/discovery/presentation/discovery_screen.dart';
 import '../features/discovery/presentation/discovery_state.dart';
@@ -29,20 +30,31 @@ class CustomerShell extends StatefulWidget {
   State<CustomerShell> createState() => _CustomerShellState();
 }
 
-class _CustomerShellState extends State<CustomerShell> {
+class _CustomerShellState extends State<CustomerShell>
+    with WidgetsBindingObserver {
   int index = 0;
   int _unread = 0;
   final DiscoveryState _discovery = DiscoveryState();
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadUnread();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _discovery.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      CustomerDataRefresh.instance.revalidateImportant();
+      _loadUnread();
+    }
   }
 
   void _openDiscovery({String? query, String? category}) {
@@ -156,8 +168,8 @@ class _CustomerShellState extends State<CustomerShell> {
                                       color: i == index
                                           ? AppColors.teal
                                           : (isDark
-                                                ? const Color(0xFF9CBAC3)
-                                                : const Color(0xFF466571)),
+                                              ? const Color(0xFF9CBAC3)
+                                              : const Color(0xFF466571)),
                                     ),
                                     if (i == 3 && _unread > 0)
                                       Positioned(
@@ -185,8 +197,8 @@ class _CustomerShellState extends State<CustomerShell> {
                                     color: i == index
                                         ? AppColors.teal
                                         : (isDark
-                                              ? const Color(0xFF9CBAC3)
-                                              : const Color(0xFF466571)),
+                                            ? const Color(0xFF9CBAC3)
+                                            : const Color(0xFF466571)),
                                   ),
                                 ),
                               ],

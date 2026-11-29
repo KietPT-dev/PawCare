@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/network/api_messages.dart';
+import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_formatters.dart';
@@ -82,6 +83,12 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
     _showWorking('Đang xác nhận hoàn tất...');
     try {
       await widget.api.post('/bookings/${b['id']}/confirm-completion', {});
+      CustomerDataRefresh.instance.invalidate(const [
+        CustomerResource.bookings,
+        CustomerResource.wallet,
+        CustomerResource.walletTransactions,
+        CustomerResource.notifications,
+      ]);
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
       setState(_reload);

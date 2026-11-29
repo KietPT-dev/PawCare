@@ -22,6 +22,8 @@ import 'package:pawcare_customer_mobile/features/profile/presentation/address_lo
 import 'package:pawcare_customer_mobile/features/auth/auth_deep_link.dart';
 import 'package:pawcare_customer_mobile/features/auth/password_validation.dart';
 import 'package:pawcare_customer_mobile/features/auth/presentation/forgot_password_screen.dart';
+import 'package:pawcare_customer_mobile/features/pets/presentation/pets_screen.dart';
+import 'package:pawcare_customer_mobile/core/state/customer_data_refresh.dart';
 
 void main() {
   test('provider rating mapper accepts API field variants and no reviews', () {
@@ -31,6 +33,55 @@ void main() {
         '4.8 (12)');
     expect(ProviderRating.fromMap({'id': 2, 'average_rating': 0}).label,
         'Chưa có đánh giá');
+  });
+
+  test('customer refresh bus coalesces resource invalidation', () async {
+    final bus = CustomerDataRefresh.instance;
+    final beforePets = bus.version(CustomerResource.pets);
+    final beforeWallet = bus.version(CustomerResource.wallet);
+    var notifications = 0;
+    void listener() => notifications++;
+    bus.addListener(listener);
+    bus.invalidate(const [CustomerResource.pets, CustomerResource.wallet]);
+    bus.invalidate(const [CustomerResource.pets]);
+    await Future<void>.delayed(Duration.zero);
+    bus.removeListener(listener);
+    expect(bus.version(CustomerResource.pets), beforePets + 2);
+    expect(bus.version(CustomerResource.wallet), beforeWallet + 1);
+    expect(notifications, 1);
+  });
+
+  testWidgets('adding a pet refreshes the list without a restart',
+      (tester) async {
+    final pets = <Map<String, dynamic>>[];
+    final api = PawCareApi(
+        baseUrl: 'http://pawcare.test/api/v1',
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/pets') && request.method == 'GET')
+            return _jsonResponse(pets);
+          if (request.url.path.endsWith('/pets') && request.method == 'POST') {
+            pets.add({
+              'id': 1,
+              ...Map<String, dynamic>.from(jsonDecode(request.body) as Map)
+            });
+            return _jsonResponse(pets.single, 201);
+          }
+          return _jsonResponse({'error': 'Not found'}, 404);
+        }));
+    addTearDown(api.close);
+    await tester.pumpWidget(
+        MaterialApp(theme: buildTheme(), home: PetsScreen(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('Chưa có hồ sơ thú cưng nào.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Thêm thú cưng'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Bé Mây');
+    await tester.enterText(fields.at(1), 'Chó');
+    await tester.tap(find.text('Lưu hồ sơ bé'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bé Mây'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('discover filter state searches and sorts providers',

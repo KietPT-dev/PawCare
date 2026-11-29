@@ -6,6 +6,7 @@ import '../../../core/network/api_messages.dart';
 import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
+import '../../../core/state/customer_data_refresh.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key, required this.api});
@@ -18,11 +19,36 @@ class WalletScreen extends StatefulWidget {
 class _WalletScreenState extends State<WalletScreen> {
   late Future<_WalletData> _data;
   String _filter = 'Tất cả';
+  late int _walletVersion;
+  late int _transactionsVersion;
 
   @override
   void initState() {
     super.initState();
     _reload();
+    _walletVersion =
+        CustomerDataRefresh.instance.version(CustomerResource.wallet);
+    _transactionsVersion = CustomerDataRefresh.instance
+        .version(CustomerResource.walletTransactions);
+    CustomerDataRefresh.instance.addListener(_onInvalidated);
+  }
+
+  @override
+  void dispose() {
+    CustomerDataRefresh.instance.removeListener(_onInvalidated);
+    super.dispose();
+  }
+
+  void _onInvalidated() {
+    final wallet =
+        CustomerDataRefresh.instance.version(CustomerResource.wallet);
+    final transactions = CustomerDataRefresh.instance
+        .version(CustomerResource.walletTransactions);
+    if (wallet != _walletVersion || transactions != _transactionsVersion) {
+      _walletVersion = wallet;
+      _transactionsVersion = transactions;
+      if (mounted) setState(_reload);
+    }
   }
 
   void _reload() => _data = _load();
@@ -223,7 +249,11 @@ class _WalletScreenState extends State<WalletScreen> {
       backgroundColor: Colors.transparent,
       builder: (_) => _TopUpSheet(api: widget.api),
     );
-    if (completed == true && mounted) setState(_reload);
+    if (completed == true) {
+      CustomerDataRefresh.instance.invalidate(
+          const [CustomerResource.wallet, CustomerResource.walletTransactions]);
+      if (mounted) setState(_reload);
+    }
   }
 
   Future<void> _withdraw(BuildContext context) async {
@@ -249,8 +279,8 @@ class _WalletScreenState extends State<WalletScreen> {
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   labelText: 'Số tiền muốn rút (VNĐ)',
-                  prefixIcon: Icon(Icons.attach_money_rounded,
-                      color: AppColors.teal),
+                  prefixIcon:
+                      Icon(Icons.attach_money_rounded, color: AppColors.teal),
                 ),
               ),
               const SizedBox(height: 12),
@@ -303,6 +333,10 @@ class _WalletScreenState extends State<WalletScreen> {
                     );
                     if (!sheetContext.mounted) return;
                     Navigator.pop(sheetContext);
+                    CustomerDataRefresh.instance.invalidate(const [
+                      CustomerResource.wallet,
+                      CustomerResource.walletTransactions,
+                    ]);
                     setState(_reload);
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('Đã gửi yêu cầu rút tiền.')),
@@ -416,7 +450,8 @@ class _BalanceCard extends StatelessWidget {
                     children: [
                       const Text(
                         'Đang tạm giữ Escrow',
-                        style: TextStyle(color: Color(0xFFCCFBF1), fontSize: 11),
+                        style:
+                            TextStyle(color: Color(0xFFCCFBF1), fontSize: 11),
                       ),
                       Text(
                         '${_money(wallet['lockedBalance'])} (chờ duyệt / dịch vụ đang chạy)',
@@ -542,8 +577,7 @@ class _TopUpSheetState extends State<_TopUpSheet> {
   }
 
   Future<void> _createTopup() async {
-    final value =
-        num.tryParse(_amount.text.replaceAll(RegExp(r'[^0-9.]'), ''));
+    final value = num.tryParse(_amount.text.replaceAll(RegExp(r'[^0-9.]'), ''));
     if (value == null || value <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Vui lòng nhập số tiền hợp lệ.')),
@@ -581,8 +615,8 @@ class _TopUpSheetState extends State<_TopUpSheet> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: 'Số tiền nạp (VNĐ)',
-                    prefixIcon: Icon(Icons.add_card_rounded,
-                        color: AppColors.teal),
+                    prefixIcon:
+                        Icon(Icons.add_card_rounded, color: AppColors.teal),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -659,7 +693,8 @@ class _WalletError extends StatelessWidget {
       );
 }
 
-num _number(dynamic value) => value is num ? value : num.tryParse('$value') ?? 0;
+num _number(dynamic value) =>
+    value is num ? value : num.tryParse('$value') ?? 0;
 String _money(dynamic value) =>
     '${_number(value).round().toString().replaceAllMapped(RegExp(r'(?=(\d{3})+(?!\d))'), (_) => '.')}đ';
 String _date(dynamic value) {

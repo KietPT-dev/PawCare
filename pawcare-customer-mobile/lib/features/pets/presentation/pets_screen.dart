@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/network/pawcare_api.dart';
+import '../../../core/network/api_messages.dart';
+import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
 
@@ -14,14 +16,41 @@ class PetsScreen extends StatefulWidget {
 
 class _PetsScreenState extends State<PetsScreen> {
   late Future<List<Map<String, dynamic>>> _pets;
+  int _reloadGeneration = 0;
+  late int _petsVersion;
 
   @override
   void initState() {
     super.initState();
     _pets = widget.api.list('/pets');
+    _petsVersion = CustomerDataRefresh.instance.version(CustomerResource.pets);
+    CustomerDataRefresh.instance.addListener(_onDataInvalidated);
   }
 
-  void _reload() => setState(() => _pets = widget.api.list('/pets'));
+  @override
+  void dispose() {
+    CustomerDataRefresh.instance.removeListener(_onDataInvalidated);
+    super.dispose();
+  }
+
+  void _onDataInvalidated() {
+    final version = CustomerDataRefresh.instance.version(CustomerResource.pets);
+    if (version != _petsVersion) {
+      _petsVersion = version;
+      _reload();
+    }
+  }
+
+  void _reload() {
+    if (!mounted) return;
+    final generation = ++_reloadGeneration;
+    setState(() {
+      _pets = widget.api.list('/pets').then((value) {
+        if (generation != _reloadGeneration) return _pets;
+        return value;
+      });
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +106,10 @@ class _PetsScreenState extends State<PetsScreen> {
             }
             final pets = snapshot.data ?? [];
             if (pets.isEmpty) {
-              return const _EmptyPets();
+              return RefreshIndicator(
+                onRefresh: () async => _reload(),
+                child: const _EmptyPets(),
+              );
             }
             return RefreshIndicator(
               onRefresh: () async => _reload(),
@@ -125,9 +157,10 @@ class _PetsScreenState extends State<PetsScreen> {
     if (accepted != true) return;
     try {
       await widget.api.delete('/pets/${pet['id']}');
+      CustomerDataRefresh.instance.invalidate(const [CustomerResource.pets]);
       _reload();
     } catch (error) {
-      if (mounted) _message(error.toString());
+      if (mounted) _message(ApiMessages.friendly(error));
     }
   }
 
@@ -141,7 +174,7 @@ class _PetsScreenState extends State<PetsScreen> {
     final form = GlobalKey<FormState>();
     var saving = false;
 
-    await showModalBottomSheet<void>(
+    final didSave = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -150,6 +183,7 @@ class _PetsScreenState extends State<PetsScreen> {
         Future<void> save() async {
           if (!form.currentState!.validate()) return;
           setSheetState(() => saving = true);
+          var closed = false;
           try {
             final payload = <String, dynamic>{
               'name': name.text.trim(),
@@ -163,15 +197,16 @@ class _PetsScreenState extends State<PetsScreen> {
               await widget.api.put('/pets/${pet['id']}', payload);
             }
             if (!sheetContext.mounted) return;
-            Navigator.pop(sheetContext);
-            _reload();
+            closed = true;
+            Navigator.pop(sheetContext, true);
           } catch (error) {
             if (sheetContext.mounted) {
-              ScaffoldMessenger.of(sheetContext)
-                  .showSnackBar(SnackBar(content: Text(error.toString())));
+              _message(ApiMessages.friendly(error));
             }
           } finally {
-            if (sheetContext.mounted) setSheetState(() => saving = false);
+            if (!closed && sheetContext.mounted) {
+              setSheetState(() => saving = false);
+            }
           }
         }
 
@@ -191,12 +226,12 @@ class _PetsScreenState extends State<PetsScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Tên thú cưng',
                       hintText: 'Ví dụ: Bé Mây, LuLu...',
-                      prefixIcon: Icon(Icons.pets_rounded, color: AppColors.teal),
+                      prefixIcon:
+                          Icon(Icons.pets_rounded, color: AppColors.teal),
                     ),
-                    validator: (value) =>
-                        value == null || value.trim().isEmpty
-                            ? 'Nhập tên thú cưng'
-                            : null,
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? 'Nhập tên thú cưng'
+                        : null,
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -205,13 +240,12 @@ class _PetsScreenState extends State<PetsScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Loài',
                       hintText: 'Ví dụ: Chó, Mèo, Hamster...',
-                      prefixIcon: Icon(Icons.category_outlined,
-                          color: AppColors.teal),
+                      prefixIcon:
+                          Icon(Icons.category_outlined, color: AppColors.teal),
                     ),
-                    validator: (value) =>
-                        value == null || value.trim().isEmpty
-                            ? 'Nhập loài thú cưng'
-                            : null,
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? 'Nhập loài thú cưng'
+                        : null,
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -220,8 +254,8 @@ class _PetsScreenState extends State<PetsScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Giống (không bắt buộc)',
                       hintText: 'Ví dụ: Corgi, Poodle, Mèo Anh lông ngắn...',
-                      prefixIcon: Icon(Icons.badge_outlined,
-                          color: AppColors.teal),
+                      prefixIcon:
+                          Icon(Icons.badge_outlined, color: AppColors.teal),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -232,7 +266,8 @@ class _PetsScreenState extends State<PetsScreen> {
                     textCapitalization: TextCapitalization.sentences,
                     decoration: const InputDecoration(
                       labelText: 'Ghi chú sức khỏe & dị ứng',
-                      hintText: 'Ví dụ: Dị ứng thức ăn có gà, đã tiêm ngừa dại...',
+                      hintText:
+                          'Ví dụ: Dị ứng thức ăn có gà, đã tiêm ngừa dại...',
                       prefixIcon: Icon(Icons.medical_services_outlined,
                           color: AppColors.teal),
                       alignLabelWithHint: true,
@@ -250,10 +285,17 @@ class _PetsScreenState extends State<PetsScreen> {
         );
       }),
     );
+    // Route disposal happens after its closing animation; disposing a controller
+    // synchronously here makes the still-mounted TextField depend on a dead one.
+    await Future<void>.delayed(const Duration(milliseconds: 350));
     name.dispose();
     species.dispose();
     breed.dispose();
     notes.dispose();
+    if (didSave == true && mounted) {
+      CustomerDataRefresh.instance.invalidate(const [CustomerResource.pets]);
+      _reload();
+    }
   }
 
   void _message(String message) => ScaffoldMessenger.of(context)
@@ -370,9 +412,7 @@ class _PetCard extends StatelessWidget {
           PopupMenuButton<String>(
             icon: Icon(
               Icons.more_vert_rounded,
-              color: isDark
-                  ? const Color(0xFF94A3B8)
-                  : const Color(0xFF64748B),
+              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
             ),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
@@ -446,9 +486,8 @@ class _EmptyPets extends StatelessWidget {
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,
-                color: isDark
-                    ? const Color(0xFF94A3B8)
-                    : const Color(0xFF64748B),
+                color:
+                    isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
               ),
             ),
           ],

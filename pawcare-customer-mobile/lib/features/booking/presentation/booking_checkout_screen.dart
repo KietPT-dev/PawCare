@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/network/pawcare_api.dart';
+import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
 
@@ -245,6 +246,12 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen> {
       final created = Map<String, dynamic>.from(await widget.api.post(
           '/bookings', {...widget.booking, 'paymentMethod': _method}) as Map);
       final payment = Map<String, dynamic>.from(created['payment'] as Map);
+      CustomerDataRefresh.instance.invalidate(const [
+        CustomerResource.bookings,
+        CustomerResource.wallet,
+        CustomerResource.walletTransactions,
+        CustomerResource.notifications,
+      ]);
       if (!mounted) return;
       if (_method == 'WALLET') {
         _success();
