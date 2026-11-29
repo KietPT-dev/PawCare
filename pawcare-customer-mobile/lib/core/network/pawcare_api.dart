@@ -13,6 +13,37 @@ class PawCareApiException implements Exception {
   String toString() => message;
 }
 
+/// Resolves a public media value returned by the API.
+///
+/// Provider covers are intentionally persisted as portable relative public
+/// paths.  Mobile must therefore never pass that path directly to
+/// [Image.network], which would otherwise resolve it against an app host.
+String? resolveMediaUrl(Object? value, String apiBaseUrl, {Object? version}) {
+  final raw = value?.toString().trim() ?? '';
+  if (raw.isEmpty) return null;
+  final candidate = Uri.tryParse(raw);
+  Uri? resolved;
+  if (candidate != null &&
+      (candidate.scheme == 'http' || candidate.scheme == 'https')) {
+    resolved = candidate;
+  } else {
+    final base = Uri.tryParse(apiBaseUrl);
+    if (base == null || (base.scheme != 'http' && base.scheme != 'https')) {
+      return null;
+    }
+    if (raw.startsWith('/')) {
+      resolved = base.replace(path: raw, query: null, fragment: null);
+    } else {
+      resolved = base.resolve('/${raw.replaceFirst(RegExp(r'^/+'), '')}');
+    }
+  }
+  if (version == null || '$version'.isEmpty) return resolved.toString();
+  return resolved.replace(queryParameters: {
+    ...resolved.queryParameters,
+    'v': '$version',
+  }).toString();
+}
+
 class AuthSession {
   const AuthSession(
       {required this.accessToken,
@@ -37,6 +68,8 @@ class PawCareApi {
   void useBaseUrl(String value) =>
       baseUrl = value.trim().replaceFirst(RegExp(r'/+$'), '');
   void close() => _client.close();
+  String? mediaUrl(Object? value, {Object? version}) =>
+      resolveMediaUrl(value, baseUrl, version: version);
 
   Future<AuthSession> login(
       {required String email, required String password}) async {

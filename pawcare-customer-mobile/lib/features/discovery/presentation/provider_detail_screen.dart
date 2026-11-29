@@ -4,6 +4,7 @@ import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_formatters.dart';
 import '../../../core/widgets/ui.dart';
+import '../../../core/widgets/provider_cover.dart';
 import '../../booking/presentation/booking_screen.dart';
 import '../../chat/presentation/conversation_screen.dart';
 import 'discovery_state.dart';
@@ -38,6 +39,10 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final onSurface = Theme.of(context).colorScheme.onSurface;
     final canPop = Navigator.canPop(context);
+    final cover = widget.api.mediaUrl(
+      widget.provider['cover_image_url'] ?? widget.provider['coverImageUrl'],
+      version: widget.provider['updated_at'] ?? widget.provider['updatedAt'],
+    );
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkCanvas : AppColors.canvas,
@@ -83,6 +88,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      ProviderCoverBanner(url: cover),
+                      const SizedBox(height: 18),
                       Row(
                         children: [
                           Container(

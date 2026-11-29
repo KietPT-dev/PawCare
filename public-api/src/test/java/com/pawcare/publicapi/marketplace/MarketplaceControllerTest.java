@@ -54,6 +54,7 @@ class MarketplaceControllerTest {
         assertTrue(sql.getValue().contains("r.is_visible = 1"));
         assertTrue(sql.getValue().contains("review_count"));
         assertTrue(sql.getValue().contains("DATE_FORMAT(p.created_at"));
+        assertTrue(sql.getValue().contains("p.cover_image_url"));
     }
 
     @Test

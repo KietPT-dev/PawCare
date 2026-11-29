@@ -384,22 +384,39 @@ class _ProviderCard extends StatelessWidget {
         .toSet()
         .take(2)
         .toList();
-    final cover =
-        '${provider['cover_image_url'] ?? provider['coverImageUrl'] ?? ''}';
+    final cover = api.mediaUrl(
+      provider['cover_image_url'] ?? provider['coverImageUrl'],
+      version: provider['updated_at'] ?? provider['updatedAt'],
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
       child: Stack(
         children: [
-          if (cover.isNotEmpty)
-            Positioned.fill(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
-                child: Image.network(cover,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink()),
-              ),
-            ),
-          if (cover.isNotEmpty)
+          Positioned.fill(
+            child: cover == null
+                ? DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [
+                        AppColors.teal.withValues(alpha: isDark ? .25 : .12),
+                        AppColors.cyan.withValues(alpha: isDark ? .14 : .06)
+                      ]),
+                    ),
+                  )
+                : ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                    child: Image.network(cover,
+                        fit: BoxFit.cover,
+                        loadingBuilder: (_, child, progress) =>
+                            progress == null ? child : const SizedBox.shrink(),
+                        errorBuilder: (_, __, ___) => DecoratedBox(
+                                decoration: BoxDecoration(
+                                    gradient: LinearGradient(colors: [
+                              AppColors.teal.withValues(alpha: .25),
+                              AppColors.cyan.withValues(alpha: .12)
+                            ])))),
+                  ),
+          ),
+          if (cover != null)
             Positioned.fill(
                 child: ColoredBox(
                     color: Colors.black.withValues(alpha: isDark ? .32 : .18))),

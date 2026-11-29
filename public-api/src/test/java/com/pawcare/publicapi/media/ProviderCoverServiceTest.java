@@ -29,4 +29,18 @@ class ProviderCoverServiceTest {
         verify(db).update(anyString(), any(Object[].class));
         verify(storage).delete("/api/v1/media/provider-covers/old.jpg");
     }
+
+    @Test
+    void deletesThePersistedPublicCoverUrl() throws Exception {
+        JdbcTemplate db = mock(JdbcTemplate.class);
+        ProviderCoverStorage storage = mock(ProviderCoverStorage.class);
+        when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("id", 8L, "cover_image_url", "/api/v1/media/provider-covers/cover.webp")));
+        ProviderCoverService service = new ProviderCoverService(db, storage, 1024);
+
+        Map<String, Object> result = service.remove(8L);
+
+        assertEquals(true, result.get("success"));
+        verify(db).update(anyString(), any(Object[].class));
+        verify(storage).delete("/api/v1/media/provider-covers/cover.webp");
+    }
 }
