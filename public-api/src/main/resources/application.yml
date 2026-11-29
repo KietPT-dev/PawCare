@@ -24,6 +24,10 @@ pawcare:
     # Disabled by default. The worker token is environment-only and is never logged.
     enabled: ${PAWCARE_AI_ENABLED:false}
     worker-token: ${PAWCARE_AI_WORKER_TOKEN:}
+    risk:
+      minimum-prior-payments: ${PAWCARE_AI_RISK_MINIMUM_PRIOR_PAYMENTS:3}
+      extreme-velocity-10m: ${PAWCARE_AI_RISK_EXTREME_VELOCITY_10M:6}
+      extreme-failed-attempts: ${PAWCARE_AI_RISK_EXTREME_FAILED_ATTEMPTS:5}
   mail:
     # Disabled unless explicitly configured. Never place provider credentials in
     # source control; local values belong in the ignored .env.local file.
