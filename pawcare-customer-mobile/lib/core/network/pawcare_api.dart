@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
@@ -191,7 +192,12 @@ class PawCareApi {
       return decoded;
     } on PawCareApiException {
       rethrow;
-    } catch (_) {
+    } catch (error, stackTrace) {
+      // Preserve a safe user message while retaining the root cause in debug
+      // logs. Previously JSON/transport failures were indistinguishable in UI.
+      if (kDebugMode) {
+        debugPrint('PawCare API $method $path failed: $error\n$stackTrace');
+      }
       throw PawCareApiException('Không thể kết nối PawCare API tại $baseUrl.');
     }
   }

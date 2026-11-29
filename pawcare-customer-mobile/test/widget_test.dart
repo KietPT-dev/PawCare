@@ -253,6 +253,22 @@ void main() {
     expect(confirmed, isTrue);
   });
 
+  testWidgets('empty activity shows an empty-state message, not an API error',
+      (tester) async {
+    final api = PawCareApi(
+        baseUrl: 'http://pawcare.test/api/v1',
+        client: MockClient((_) async => _jsonResponse([])));
+    addTearDown(api.close);
+
+    await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(), home: Scaffold(body: ActivityScreen(api: api))));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Bạn chưa có lịch hẹn sắp tới.'), findsOneWidget);
+    expect(find.text('Không thể hoàn tất yêu cầu. Vui lòng thử lại.'),
+        findsNothing);
+  });
+
   testWidgets('marks notifications read through the real API route',
       (tester) async {
     var readAll = false;

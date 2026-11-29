@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
@@ -24,12 +25,19 @@ class _ActivityScreenState extends State<ActivityScreen> {
 
   void _reload() => _data = _load();
   Future<_Data> _load() async {
-    final x = await Future.wait([
-      widget.api.list('/bookings'),
-      widget.api.list('/reviews'),
-      widget.api.list('/complaints')
-    ]);
-    return _Data(x[0], x[1], x[2]);
+    try {
+      final x = await Future.wait([
+        widget.api.list('/bookings'),
+        widget.api.list('/reviews'),
+        widget.api.list('/complaints')
+      ]);
+      return _Data(x[0], x[1], x[2]);
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Could not load customer activity: $error\n$stackTrace');
+      }
+      rethrow;
+    }
   }
 
   Future<void> _changed() async {
@@ -79,7 +87,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (s.hasError || s.data == null) {
-                    return _Message(ApiMessages.friendly(s.error), _changed);
+                    return _Message.error(s.error, _changed);
                   }
                   final ended = {'COMPLETED', 'REJECTED', 'CANCELLED'};
                   final rows = s.data!.bookings
@@ -88,7 +96,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                           : ended.contains('${b['status']}'))
                       .toList();
                   if (rows.isEmpty) {
-                    return _Message(
+                    return _Message.empty(
                         _tab == 0
                             ? 'Bạn chưa có lịch hẹn sắp tới.'
                             : 'Chưa có lịch sử booking.',
@@ -542,15 +550,20 @@ class _Card extends StatelessWidget {
 }
 
 class _Message extends StatelessWidget {
-  const _Message(this.text, this.retry);
-  final String text;
+  const _Message.error(this.error, this.retry) : message = null;
+  const _Message.empty(this.message, this.retry) : error = null;
+
+  final Object? error;
+  final String? message;
   final Future<void> Function() retry;
+
   @override
   Widget build(BuildContext c) => Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Icon(Icons.cloud_off_outlined, size: 48),
         const SizedBox(height: 10),
-        Text(ApiMessages.friendly(text), textAlign: TextAlign.center),
+        Text(message ?? ApiMessages.friendly(error),
+            textAlign: TextAlign.center),
         TextButton(onPressed: retry, child: const Text('Tải lại'))
       ]));
 }
