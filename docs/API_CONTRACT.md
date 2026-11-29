@@ -275,3 +275,18 @@ response and never makes a completed password change fail.
   unread notifications as read and returns `{ "success": true, "updated": n }`.
 - **Bonita admin:** use admin dispute/withdrawal endpoints and show server error text.
 - All clients should render the standard error payload: `status`, `error`, `timestamp`.
+
+## AI risk feature contract V2
+
+New payment events use `payloadVersion: 2`. The snapshot is restricted to VND
+amount/log amount, escrow context, account age, prior-only payment and velocity
+history, a 30-day baseline median, safe service-price ratios, failure count,
+and numeric time features. It never contains identity/contact data, bank data,
+tokens, or chat content. V1 events remain leaseable and scoreable for worker
+compatibility. Admin risk responses include safe `payment_context` and
+`confidence` metadata.
+
+If a customer lacks a baseline or has fewer than
+`PAWCARE_AI_RISK_MINIMUM_PRIOR_PAYMENTS` previous payments, HIGH is capped to
+MEDIUM unless configured extreme velocity/failure thresholds are met. This only
+creates an alert; an Admin retains every decision affecting business state.

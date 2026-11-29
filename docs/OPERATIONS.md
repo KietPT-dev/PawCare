@@ -64,3 +64,16 @@ Flyway to a deployed database until that baseline is reviewed.
 OAuth and MFA require a chosen identity provider, client IDs, redirect URLs,
 email/SMS delivery, and a recovery policy. They are intentionally not enabled
 until those real credentials and policies exist.
+
+## AI risk operations
+
+AI runtime uses `PAWCARE_AI_ENABLED`, `PAWCARE_AI_WORKER_TOKEN`,
+`PAWCARE_AI_RISK_MINIMUM_PRIOR_PAYMENTS`, `PAWCARE_AI_RISK_EXTREME_VELOCITY_10M`,
+and `PAWCARE_AI_RISK_EXTREME_FAILED_ATTEMPTS`. Offline training only may use
+`PAWCARE_AI_TRAIN_DB_URL`, `PAWCARE_AI_TRAIN_DB_USERNAME`, and
+`PAWCARE_AI_TRAIN_DB_PASSWORD`; runtime scoring must never use those DB variables.
+
+Apply `database/022_ai_risk_features_v2.sql` after `019` through `021`. Create
+the reader from `scripts/create-ai-reader.sql.example`, replacing its host and
+setting a secret out of band. It has SELECT only on `ai_training_events_v2` and
+no direct payment or ledger access.

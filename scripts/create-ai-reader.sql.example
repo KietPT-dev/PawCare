@@ -1,0 +1,4 @@
+-- Replace only the host placeholder during deployment. Do not put a password in this file.
+CREATE USER IF NOT EXISTS 'pawcare_ai_reader'@'YOUR_TRAINING_HOST' IDENTIFIED BY 'SET_SECRET_OUT_OF_BAND';
+GRANT SELECT ON pawcare.ai_training_events_v2 TO 'pawcare_ai_reader'@'YOUR_TRAINING_HOST';
+-- Deliberately no INSERT, UPDATE, DELETE, ALTER, CREATE, DROP, or access to payment tables.
