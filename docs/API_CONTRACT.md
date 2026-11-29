@@ -93,6 +93,11 @@ extension adapters instead of embedding a Public API bearer token:
 - `GET|PUT /bonita/API/extension/ai-risk-scores` (list/filter and review; PUT
   body includes `id`, `status`, optional `reviewerNote`);
 - `GET /bonita/API/extension/ai-risk-score?id={id}` (safe score detail);
+
+For generic `PAYMENT_DEPOSIT` scores, the list/detail response includes the
+safe display-only `payment_context`: `BOOKING_ESCROW_PAYMENT` denotes a booking
+payment held in escrow, while `WALLET_TOP_UP` denotes a standalone wallet top-up.
+Neither value exposes bank-account information.
 - `GET|PUT /bonita/API/extension/ai-operational-recommendations` (list/filter
   and review; `payload` is returned for the structured recommendation).
 

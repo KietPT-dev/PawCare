@@ -45,6 +45,21 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
     return '#10B981';
   };
 
+  vm.eventLabel = function (item) {
+    if (!item) return '—';
+    if (item.payment_context === 'BOOKING_ESCROW_PAYMENT') return 'Thanh toán booking (Escrow)';
+    if (item.payment_context === 'WALLET_TOP_UP') return 'Nạp tiền ví';
+    return vm.statusLabel(item.aggregate_type);
+  };
+
+  function unwrapDetail(raw) {
+    // Current extension returns a score object directly. Older deployed
+    // artifacts wrapped it in { data: ... }; accepting both avoids an empty
+    // modal during rolling Bonita deployments.
+    if (raw && raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)) return raw.data;
+    return raw || {};
+  }
+
   function notifyBadgesDirty() {
     try {
       if (window.parent && window.parent !== window) {
@@ -88,7 +103,7 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
       params: params,
       withCredentials: true
     }).then(function (r) {
-      var d = r.data || {};
+      var d = unwrapDetail(r.data);
       vm.error = false;
       if (!keepMessage) vm.message = '';
       vm.rows = Array.isArray(d.items) ? d.items : (Array.isArray(d) ? d : []);

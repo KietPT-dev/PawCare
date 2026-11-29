@@ -92,7 +92,7 @@
 
       <select class="pc-select" ng-model="ctrl.filter.type" ng-change="ctrl.load(0)" aria-label="Lọc loại sự kiện">
         <option value="">Tất cả loại sự kiện</option>
-        <option value="PAYMENT_DEPOSIT">PAYMENT_DEPOSIT · Nạp tiền ví</option>
+        <option value="PAYMENT_DEPOSIT">PAYMENT_DEPOSIT · Thanh toán ví hoặc booking</option>
         <option value="WALLET_TRANSACTION">WALLET_TRANSACTION · Giao dịch ví</option>
         <option value="WITHDRAWAL_REQUEST">WITHDRAWAL_REQUEST · Yêu cầu rút tiền</option>
         <option value="BOOKING">BOOKING · Đặt lịch</option>
@@ -133,7 +133,7 @@
               <span class="pc-cell-sub pc-num">Score ID #{{item.id}}</span>
             </td>
             <td>
-              <span class="pc-cell-primary">{{ctrl.statusLabel(item.aggregate_type)}}</span>
+              <span class="pc-cell-primary">{{ctrl.eventLabel(item)}}</span>
               <span class="pc-cell-sub">{{item.model_name}} · {{item.model_version}}</span>
             </td>
             <td>
@@ -223,7 +223,7 @@
             </div>
             <div class="pc-desc-item">
               <div class="pc-desc-label">Loại giao dịch &amp; Tham chiếu</div>
-              <div class="pc-desc-val">{{ctrl.statusLabel(ctrl.selectedDetail.aggregate_type)}} · <span class="pc-num">{{ctrl.safeRef(ctrl.selectedDetail.aggregate_type, ctrl.selectedDetail.aggregate_id)}}</span></div>
+              <div class="pc-desc-val">{{ctrl.eventLabel(ctrl.selectedDetail)}} · <span class="pc-num">{{ctrl.safeRef(ctrl.selectedDetail.aggregate_type, ctrl.selectedDetail.aggregate_id)}}</span></div>
             </div>
             <div class="pc-desc-item">
               <div class="pc-desc-label">Trạng thái review hiện tại</div>

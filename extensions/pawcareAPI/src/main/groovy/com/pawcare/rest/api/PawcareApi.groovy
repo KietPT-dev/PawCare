@@ -829,8 +829,11 @@ class PawcareService {
         Long id = asLong(query('id'), 'id')
         Map score = sql.firstRow('''SELECT s.id,s.aggregate_type,s.aggregate_id,s.model_name,s.model_version,s.risk_score,s.risk_level,
                    s.explanation_summary,s.feature_snapshot,s.scored_at,s.review_status,s.reviewer_profile_id,s.reviewed_at,s.reviewer_note,
+                   CASE WHEN s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.booking_id IS NOT NULL THEN 'BOOKING_ESCROW_PAYMENT'
+                        WHEN s.aggregate_type='PAYMENT_DEPOSIT' THEN 'WALLET_TOP_UP' ELSE NULL END AS payment_context,
                    reviewer.full_name AS reviewer_name
-            FROM ai_risk_scores s LEFT JOIN user_profiles reviewer ON reviewer.id=s.reviewer_profile_id WHERE s.id=?''', [id])
+            FROM ai_risk_scores s LEFT JOIN user_profiles reviewer ON reviewer.id=s.reviewer_profile_id
+            LEFT JOIN payment_deposits deposit ON s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.id=s.aggregate_id WHERE s.id=?''', [id])
         if (score == null) throw new ApiException(404, 'AI risk score not found')
         return score
     }
@@ -845,8 +848,11 @@ class PawcareService {
         Long total = sql.firstRow("SELECT COUNT(*) AS total FROM ai_risk_scores s WHERE ${clause}", args).total as Long
         List rows = sql.rows('''SELECT s.id,s.aggregate_type,s.aggregate_id,s.model_name,s.model_version,s.risk_score,s.risk_level,
                    s.explanation_summary,s.scored_at,s.review_status,s.reviewer_profile_id,s.reviewed_at,s.reviewer_note,
+                   CASE WHEN s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.booking_id IS NOT NULL THEN 'BOOKING_ESCROW_PAYMENT'
+                        WHEN s.aggregate_type='PAYMENT_DEPOSIT' THEN 'WALLET_TOP_UP' ELSE NULL END AS payment_context,
                    reviewer.full_name AS reviewer_name
             FROM ai_risk_scores s LEFT JOIN user_profiles reviewer ON reviewer.id=s.reviewer_profile_id
+            LEFT JOIN payment_deposits deposit ON s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.id=s.aggregate_id
             WHERE ''' + clause + ' ORDER BY s.scored_at DESC,s.id DESC LIMIT ? OFFSET ?', args + [safeSize, safePage * safeSize])
         Map summary = sql.firstRow('''SELECT COUNT(*) AS total,
                  COALESCE(SUM(review_status='OPEN'),0) AS open_count,

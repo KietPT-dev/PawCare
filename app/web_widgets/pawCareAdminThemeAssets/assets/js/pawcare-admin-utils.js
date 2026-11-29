@@ -207,7 +207,7 @@
     LOW: { label: 'Thấp (LOW)', tone: 'success' },
     MEDIUM: { label: 'Trung bình (MEDIUM)', tone: 'warning' },
     HIGH: { label: 'Cao (HIGH)', tone: 'danger' },
-    PAYMENT_DEPOSIT: { label: 'Nạp tiền ví', tone: 'info' },
+    PAYMENT_DEPOSIT: { label: 'Khoản thanh toán', tone: 'info' },
     WALLET_TRANSACTION: { label: 'Giao dịch ví', tone: 'info' },
     WITHDRAWAL_REQUEST: { label: 'Yêu cầu rút tiền', tone: 'warning' },
     BOOKING: { label: 'Đặt lịch', tone: 'neutral' },
