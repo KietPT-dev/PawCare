@@ -51,3 +51,18 @@ positive `PAWCARE_AI_POLL_SECONDS` value (for example `10`). The worker keeps
 the local model in memory between polls. The backend outbox leases work for a
 bounded time and retries it after the lease expires, so stopping the worker
 does not discard pending events.
+
+### One-command local demo
+
+The repository has `scripts/start-ai-local.sh` for local demonstrations. Put
+`PAWCARE_AI_ENABLED=true` and a non-empty `PAWCARE_AI_WORKER_TOKEN` in the
+ignored root `.env.local`, then run this once from the repository root:
+
+```bash
+./scripts/start-ai-local.sh
+```
+
+It starts the Public API when necessary, verifies that an already-running API
+accepts the same token, then starts the worker polling every 10 seconds. It
+refuses an API started with a different token, preventing a silent 401 retry
+loop. Press `Ctrl+C` to stop the worker and any API launched by this script.
