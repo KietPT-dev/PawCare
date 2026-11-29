@@ -5,6 +5,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
 import '../../../core/utils/app_formatters.dart';
 import '../../../core/network/api_messages.dart';
+import '../../../core/state/customer_data_refresh.dart';
 import 'booking_detail_screen.dart';
 
 class ActivityScreen extends StatefulWidget {
@@ -17,10 +18,40 @@ class ActivityScreen extends StatefulWidget {
 class _ActivityScreenState extends State<ActivityScreen> {
   int _tab = 0;
   late Future<_Data> _data;
+  late int _bookingsVersion;
+  late int _reviewsVersion;
+  late int _complaintsVersion;
   @override
   void initState() {
     super.initState();
     _reload();
+    _bookingsVersion =
+        CustomerDataRefresh.instance.version(CustomerResource.bookings);
+    _reviewsVersion =
+        CustomerDataRefresh.instance.version(CustomerResource.reviews);
+    _complaintsVersion =
+        CustomerDataRefresh.instance.version(CustomerResource.complaints);
+    CustomerDataRefresh.instance.addListener(_onInvalidated);
+  }
+
+  @override
+  void dispose() {
+    CustomerDataRefresh.instance.removeListener(_onInvalidated);
+    super.dispose();
+  }
+
+  void _onInvalidated() {
+    final b = CustomerDataRefresh.instance.version(CustomerResource.bookings);
+    final r = CustomerDataRefresh.instance.version(CustomerResource.reviews);
+    final c = CustomerDataRefresh.instance.version(CustomerResource.complaints);
+    if (b != _bookingsVersion ||
+        r != _reviewsVersion ||
+        c != _complaintsVersion) {
+      _bookingsVersion = b;
+      _reviewsVersion = r;
+      _complaintsVersion = c;
+      _changed();
+    }
   }
 
   void _reload() => _data = _load();
@@ -42,7 +73,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
 
   Future<void> _changed() async {
     if (!mounted) return;
-    setState(_reload);
+    setState(() {
+      _reload();
+    });
     await _data;
   }
 
@@ -63,9 +96,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                     Text('Theo dõi lịch hẹn của bạn',
                         style: TextStyle(
                             fontSize: 13,
-                            color: Theme.of(c)
-                                .colorScheme
-                                .onSurfaceVariant)),
+                            color: Theme.of(c).colorScheme.onSurfaceVariant)),
                   ])),
               IconButton(onPressed: _changed, icon: const Icon(Icons.refresh))
             ])),
@@ -199,6 +230,12 @@ class _Card extends StatelessWidget {
     _showWorking(c, 'Đang xác nhận hoàn tất...');
     try {
       await api.post('/bookings/${b['id']}/confirm-completion', {});
+      CustomerDataRefresh.instance.invalidate(const [
+        CustomerResource.bookings,
+        CustomerResource.wallet,
+        CustomerResource.walletTransactions,
+        CustomerResource.notifications,
+      ]);
       if (c.mounted) Navigator.of(c, rootNavigator: true).pop();
       await changed();
       if (c.mounted) {
@@ -365,39 +402,32 @@ class _Card extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                            Text(
-                                AppFormatters.dateTime(b['booking_start']),
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: Theme.of(c)
-                                        .colorScheme
-                                        .onSurfaceVariant)),
-                            const SizedBox(height: 2),
-                            Text('${b['service_name'] ?? 'Dịch vụ'}',
-                                style: const TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w800)),
-                          ])),
-                      Text(AppFormatters.money(b['estimated_price']),
-                          style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.teal)),
-                    ]),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text(AppFormatters.dateTime(b['booking_start']),
+                            style: TextStyle(
+                                fontSize: 12,
+                                color:
+                                    Theme.of(c).colorScheme.onSurfaceVariant)),
+                        const SizedBox(height: 2),
+                        Text('${b['service_name'] ?? 'Dịch vụ'}',
+                            style: const TextStyle(
+                                fontSize: 17, fontWeight: FontWeight.w800)),
+                      ])),
+                  Text(AppFormatters.money(b['estimated_price']),
+                      style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.teal)),
+                ]),
                 const SizedBox(height: 4),
                 Text('${b['provider_name'] ?? 'Provider'}',
                     style: TextStyle(
                         fontSize: 14,
-                        color: Theme.of(c)
-                            .colorScheme
-                            .onSurfaceVariant)),
+                        color: Theme.of(c).colorScheme.onSurfaceVariant)),
                 const SizedBox(height: 8),
                 if ({
                   'PENDING_PAYMENT',
@@ -448,8 +478,8 @@ class _Card extends StatelessWidget {
                       ),
                       OutlinedButton.icon(
                         onPressed: () => _dispute(c),
-                        icon: const Icon(Icons.report_problem_outlined,
-                            size: 16),
+                        icon:
+                            const Icon(Icons.report_problem_outlined, size: 16),
                         label: const Text('Có vấn đề / Khiếu nại'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.coral,
