@@ -179,10 +179,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   final item = items[index];
                   final unread =
                       item['is_read'] != true && item['is_read'] != 1;
-                  return LiquidGlassCard(
-                    radius: 18,
-                    padding: const EdgeInsets.all(14),
-                    blur: 12,
+                  return NotificationItemCard(
+                    title: '${item['title'] ?? 'Thông báo'}',
+                    body: AppFormatters.replaceRawStatusInNotification(
+                      '${item['content'] ?? item['message'] ?? ''}',
+                    ),
+                    timeLabel: AppFormatters.relativeTime(
+                      item['created_at'] ?? item['createdAt'],
+                    ),
+                    unread: unread,
                     onTap: () async {
                       try {
                         if (unread) {
@@ -190,7 +195,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               .put('/notifications/${item['id']}/read', {});
                         }
                         widget.onChanged();
-                        if (context.mounted) await _openReference(item);
+                        if (context.mounted) {
+                          await _openReference(item);
+                        }
                       } catch (error) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -200,86 +207,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         }
                       }
                     },
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: unread
-                                ? AppColors.teal.withValues(alpha: .14)
-                                : (isDark
-                                    ? const Color(0xFF334155)
-                                    : const Color(0xFFF1F5F9)),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            unread
-                                ? Icons.notifications_active_rounded
-                                : Icons.notifications_none_rounded,
-                            color: unread
-                                ? AppColors.teal
-                                : (isDark
-                                    ? const Color(0xFF94A3B8)
-                                    : const Color(0xFF64748B)),
-                            size: 20,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${item['title'] ?? 'Thông báo'}',
-                                style: TextStyle(
-                                  fontWeight: unread
-                                      ? FontWeight.w800
-                                      : FontWeight.w600,
-                                  fontSize: 14.5,
-                                  color: onSurface,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                AppFormatters.replaceRawStatusInNotification(
-                                    '${item['content'] ?? ''}'),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  height: 1.35,
-                                  color: isDark
-                                      ? const Color(0xFF94A3B8)
-                                      : const Color(0xFF475569),
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                AppFormatters.relativeTime(
-                                    item['created_at'] ?? item['createdAt']),
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: isDark
-                                      ? const Color(0xFF64748B)
-                                      : const Color(0xFF94A3B8),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (unread)
-                          Container(
-                            margin: const EdgeInsets.only(top: 4, left: 6),
-                            width: 8,
-                            height: 8,
-                            decoration: const BoxDecoration(
-                              color: AppColors.coral,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                      ],
-                    ),
                   );
                 },
               ),
