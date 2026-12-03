@@ -133,7 +133,7 @@
             </td>
             <td class="pc-text-right">
               <button type="button" class="pc-btn pc-btn--sm" ng-class="d.booking_status === 'DISPUTED' ? 'pc-btn--primary' : ''" ng-click="ctrl.openDetail(d)">
-                {{d.booking_status === 'DISPUTED' ? 'Xem &amp; Phán quyết' : 'Xem chi tiết'}}
+                Xem hồ sơ &amp; trao đổi
               </button>
             </td>
           </tr>
@@ -213,6 +213,17 @@
         </div>
         <p class="pc-cell-sub" ng-if="ctrl.history(ctrl.selected.booking_id).length === 0" style="margin:0 0 14px;">Chưa có log chuyển trạng thái cho Booking này.</p>
 
+        <section class="pc-panel" style="margin:16px 0;padding:16px;">
+          <div class="pc-toolbar"><h4 style="margin:0;flex:1;">Trao đổi &amp; bằng chứng</h4><button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.loadEvidence()" ng-disabled="ctrl.evidenceLoading">Làm mới</button></div>
+          <p class="pc-cell-sub">Customer và Provider có hai luồng riêng. Kiểm tra đối tượng nhận trước khi gửi.</p>
+          <div class="pc-loading" ng-if="ctrl.evidenceLoading"><span class="pc-spinner"></span> Đang tải trao đổi…</div>
+          <div class="pc-alert pc-alert--error" ng-if="ctrl.evidenceError">{{ctrl.evidenceError}} <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.loadEvidence()">Thử lại</button></div>
+          <div class="pc-alert" ng-if="ctrl.evidenceResult">{{ctrl.evidenceResult}}</div>
+          <p class="pc-cell-sub" ng-if="ctrl.evidence && !ctrl.evidence.messages.length && !ctrl.evidenceLoading">Chưa có trao đổi hoặc bằng chứng.</p>
+          <div class="pc-timeline" ng-if="ctrl.evidence.messages.length"><div class="pc-timeline-item" ng-repeat="m in ctrl.evidence.messages track by m.id"><span class="pc-timeline-dot"></span><strong>{{m.senderRole}} · Luồng {{m.audience}} <span ng-if="m.messageType === 'REQUEST'">· Yêu cầu bổ sung</span></strong><span class="pc-cell-sub">Người gửi #{{m.senderProfileId}} · {{ctrl.formatDateTime(m.createdAt)}}</span><div style="white-space:pre-wrap;">{{m.content}}</div><div ng-repeat="f in m.attachments track by f.id"><button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.downloadEvidence(f)">Tải {{f.filename}}</button></div></div></div>
+          <div ng-if="ctrl.evidence && (ctrl.evidence.status === 'OPEN' || ctrl.evidence.status === 'IN_PROGRESS')"><div class="pc-form-group"><label class="pc-form-label">Đối tượng nhận</label><select class="pc-input" ng-model="ctrl.reply.audience"><option value="CUSTOMER">Customer</option><option value="PROVIDER">Provider</option><option value="BOTH">Cả hai (gửi riêng từng bên)</option></select></div><div class="pc-form-group"><label class="pc-form-label">Loại phản hồi</label><select class="pc-input" ng-model="ctrl.reply.messageType"><option value="MESSAGE">Phản hồi</option><option value="REQUEST">Yêu cầu bổ sung</option></select></div><div class="pc-form-group"><label class="pc-form-label">Nội dung</label><textarea class="pc-textarea" maxlength="5000" ng-model="ctrl.reply.content" ng-change="ctrl.replyKey=null"></textarea></div><button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.sendEvidence()" ng-disabled="ctrl.replySaving || !ctrl.reply.content">{{ctrl.replySaving ? 'Đang gửi…' : 'Gửi phản hồi'}}</button></div>
+          <p class="pc-cell-sub" ng-if="ctrl.evidence && ctrl.evidence.status !== 'OPEN' && ctrl.evidence.status !== 'IN_PROGRESS'">Hồ sơ đã đóng; chỉ xem lịch sử.</p>
+        </section>
         <div class="pc-alert" ng-if="ctrl.selected.booking_status !== 'DISPUTED'" style="margin-bottom:14px;">
           <span>Booking hiện ở trạng thái <strong>{{ctrl.selected.booking_status}}</strong>. Chỉ các booking ở trạng thái <strong>DISPUTED</strong> mới có thể thực hiện hoàn/giải ngân Escrow tại đây; nếu chỉ là khiếu nại thông thường, vui lòng xử lý ở trang Khiếu nại.</span>
         </div>

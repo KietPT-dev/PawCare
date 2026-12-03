@@ -110,10 +110,39 @@ function PawCareAdminDisputesCtrl($scope, $http) {
     vm.selected = d;
     vm.adminNote = d.admin_response || '';
     vm.pendingAction = '';
+    vm.evidence = null; vm.evidenceError = ''; vm.evidenceResult = ''; vm.reply = {audience:'CUSTOMER', messageType:'MESSAGE', content:''};
+    vm.loadEvidence();
+  };
+
+  vm.loadEvidence = function () {
+    if (!vm.selected) return;
+    var id = vm.selected.complaint_id; vm.evidenceLoading = true; vm.evidenceError = '';
+    $http.get('/bonita/API/extension/dispute-evidence', {params:{mode:'detail', id:id}, cache:false}).then(function(r) {
+      if (vm.selected && vm.selected.complaint_id === id) vm.evidence = r.data;
+    }, function(r) { vm.evidenceError = U.errorText ? U.errorText(r, 'Không thể tải trao đổi.') : 'Không thể tải trao đổi.'; }).finally(function(){vm.evidenceLoading = false;});
+  };
+  vm.sendEvidence = function () {
+    if (!vm.selected || !vm.reply.content || vm.replySaving) return;
+    var id = vm.selected.complaint_id;
+    var key = vm.replyKey || (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)); vm.replyKey = key;
+    vm.replySaving = true; vm.evidenceError = ''; vm.evidenceResult = '';
+    $http.post('/bonita/API/extension/dispute-evidence?mode=message&id=' + encodeURIComponent(id), {clientMessageId:key, audience:vm.reply.audience, messageType:vm.reply.messageType, content:vm.reply.content, attachments:[]}).then(function(){
+      vm.reply.content = ''; vm.replyKey = null; vm.evidenceResult = 'Đã gửi phản hồi.'; vm.loadEvidence();
+    }, function(r){vm.evidenceError = U.errorText ? U.errorText(r, 'Không thể gửi phản hồi.') : 'Không thể gửi phản hồi.';}).finally(function(){vm.replySaving = false;});
+  };
+  vm.downloadEvidence = function (file) {
+    vm.evidenceError = '';
+    $http.get('/bonita/API/extension/dispute-evidence', {params:{mode:'attachment',id:file.id},cache:false}).then(function(r){
+      var bytes = atob(r.data.data), array = new Uint8Array(bytes.length);
+      for (var i=0;i<bytes.length;i++) array[i]=bytes.charCodeAt(i);
+      var url = URL.createObjectURL(new Blob([array], {type:r.data.mediaType || 'application/octet-stream'}));
+      var a = document.createElement('a'); a.href=url; a.download=r.data.filename || 'evidence'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(url);},1000);
+    }, function(r){vm.evidenceError = U.errorText ? U.errorText(r, 'Không thể tải tệp.') : 'Không thể tải tệp.';});
   };
 
   vm.closeDetail = function () {
     vm.selected = null;
+    vm.evidence = null; vm.replyKey = null;
     vm.adminNote = '';
     vm.pendingAction = '';
   };
