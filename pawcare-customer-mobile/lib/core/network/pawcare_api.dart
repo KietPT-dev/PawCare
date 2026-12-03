@@ -55,6 +55,18 @@ class AuthSession {
   final Map<String, dynamic> profile;
 }
 
+class DisputeAttachmentBinary {
+  const DisputeAttachmentBinary({
+    required this.filename,
+    required this.mediaType,
+    required this.bytes,
+  });
+
+  final String filename;
+  final String mediaType;
+  final Uint8List bytes;
+}
+
 class PawCareApiResponse<T> {
   const PawCareApiResponse({required this.data, required this.headers});
   final T data;
@@ -201,6 +213,114 @@ class PawCareApi {
 
   Future<Map<String, dynamic>> walletTopUpStatus(int id) async =>
       Map<String, dynamic>.from(await get('/wallets/topups/$id') as Map);
+
+  Future<Map<String, dynamic>> disputeDetail(int complaintId) async =>
+      Map<String, dynamic>.from(await get('/disputes/$complaintId') as Map);
+
+  Future<Map<String, dynamic>> disputeByBooking(int bookingId) async =>
+      Map<String, dynamic>.from(
+          await get('/bookings/$bookingId/dispute') as Map);
+
+  Future<Map<String, dynamic>> sendDisputeMessage({
+    required int complaintId,
+    required String clientMessageId,
+    required String content,
+    List<Map<String, String>> attachments = const [],
+  }) async =>
+      Map<String, dynamic>.from(
+        await post('/disputes/$complaintId/messages', {
+          'clientMessageId': clientMessageId,
+          'content': content,
+          if (attachments.isNotEmpty) 'attachments': attachments,
+        }) as Map,
+      );
+
+  Future<DisputeAttachmentBinary> downloadDisputeAttachment(
+    int attachmentId, {
+    String? fallbackFilename,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw PawCareApiException(
+          'Chưa cấu hình PawCare API. Kiểm tra assets/config/api.json.');
+    }
+    final headers = <String, String>{'Accept': '*/*'};
+    if (_accessToken != null) {
+      headers['Authorization'] = 'Bearer $_accessToken';
+    }
+    final request =
+        http.Request('GET', Uri.parse('$baseUrl/disputes/attachments/$attachmentId'));
+    request.headers.addAll(headers);
+    try {
+      final response =
+          await _client.send(request).then(http.Response.fromStream);
+      if (_hadTransportFailure) {
+        _hadTransportFailure = false;
+        scheduleMicrotask(_connectionRestored.notifyRecovered);
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        String message = 'Không thể tải tệp đính kèm';
+        if (response.bodyBytes.isNotEmpty) {
+          try {
+            final text = utf8.decode(response.bodyBytes, allowMalformed: true);
+            final decoded = jsonDecode(text);
+            if (decoded is Map) {
+              message = '${decoded['error'] ?? decoded['message'] ?? message}';
+            }
+          } catch (_) {}
+        }
+        throw PawCareApiException(message, response.statusCode);
+      }
+      final rawContentType =
+          response.headers['content-type'] ?? 'application/octet-stream';
+      final mediaType = rawContentType.split(';').first.trim().toLowerCase();
+      final disposition = response.headers['content-disposition'] ?? '';
+      final filename = _parseDispositionFilename(disposition) ??
+          fallbackFilename ??
+          'minh-chung-$attachmentId';
+      return DisputeAttachmentBinary(
+        filename: filename,
+        mediaType: mediaType,
+        bytes: response.bodyBytes,
+      );
+    } on PawCareApiException {
+      rethrow;
+    } catch (error, stackTrace) {
+      _hadTransportFailure = true;
+      if (kDebugMode) {
+        debugPrint(
+            'PawCare API GET /disputes/attachments/$attachmentId failed: $error\n$stackTrace');
+      }
+      throw PawCareApiException('Không thể kết nối PawCare API tại $baseUrl.');
+    }
+  }
+
+  static String? _parseDispositionFilename(String header) {
+    if (header.isEmpty) {
+      return null;
+    }
+    final utf8Match =
+        RegExp(r"filename\*\s*=\s*UTF-8''([^;\s]+)", caseSensitive: false)
+            .firstMatch(header);
+    if (utf8Match != null) {
+      try {
+        final decoded = Uri.decodeComponent(utf8Match.group(1)!).trim();
+        if (decoded.isNotEmpty) {
+          return decoded;
+        }
+      } catch (_) {}
+    }
+    final quoted = RegExp(r'filename\s*=\s*"([^"]+)"', caseSensitive: false)
+        .firstMatch(header);
+    if (quoted != null && quoted.group(1)!.trim().isNotEmpty) {
+      return quoted.group(1)!.trim();
+    }
+    final plain = RegExp(r'filename\s*=\s*([^;\s]+)', caseSensitive: false)
+        .firstMatch(header);
+    if (plain != null && plain.group(1)!.trim().isNotEmpty) {
+      return plain.group(1)!.trim();
+    }
+    return null;
+  }
 
   Future<List<Map<String, dynamic>>> list(String path) async {
     final res = await listWithHeaders(path);

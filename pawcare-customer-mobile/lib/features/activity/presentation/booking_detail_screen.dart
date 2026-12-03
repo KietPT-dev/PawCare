@@ -8,6 +8,7 @@ import '../../../core/utils/app_formatters.dart';
 import '../../../core/widgets/ui.dart';
 import '../../booking/presentation/booking_checkout_screen.dart';
 import '../../chat/presentation/conversation_screen.dart';
+import '../../disputes/presentation/dispute_correspondence_screen.dart';
 
 class BookingDetailScreen extends StatefulWidget {
   const BookingDetailScreen({
@@ -24,13 +25,51 @@ class BookingDetailScreen extends StatefulWidget {
   State<BookingDetailScreen> createState() => _BookingDetailScreenState();
 }
 
-class _BookingDetailScreenState extends State<BookingDetailScreen> {
+class _BookingDetailScreenState extends State<BookingDetailScreen>
+    with WidgetsBindingObserver {
   late Future<Map<String, dynamic>?> _booking;
+  Map<String, dynamic>? _disputeDossier;
+  late int _bookingsVersion;
+  late int _complaintsVersion;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _bookingsVersion =
+        CustomerDataRefresh.instance.version(CustomerResource.bookings);
+    _complaintsVersion =
+        CustomerDataRefresh.instance.version(CustomerResource.complaints);
+    CustomerDataRefresh.instance.addListener(_onDataInvalidated);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    CustomerDataRefresh.instance.removeListener(_onDataInvalidated);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(_reload);
+    }
+  }
+
+  void _onDataInvalidated() {
+    final nextB =
+        CustomerDataRefresh.instance.version(CustomerResource.bookings);
+    final nextC =
+        CustomerDataRefresh.instance.version(CustomerResource.complaints);
+    if (nextB != _bookingsVersion || nextC != _complaintsVersion) {
+      _bookingsVersion = nextB;
+      _complaintsVersion = nextC;
+      if (mounted) {
+        setState(_reload);
+      }
+    }
   }
 
   void _reload() {
@@ -39,12 +78,29 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
 
   Future<Map<String, dynamic>?> _load() async {
     final bookings = await widget.api.list('/bookings');
+    Map<String, dynamic>? found;
     for (final booking in bookings) {
       if ('${booking['id']}' == '${widget.bookingId}') {
-        return booking;
+        found = booking;
+        break;
       }
     }
-    return null;
+    if (found == null) {
+      _disputeDossier = null;
+      return null;
+    }
+    final status = '${found['status'] ?? ''}';
+    if ({'DISPUTED', 'SYSTEM_REVIEW', 'COMPLETED', 'CANCELLED'}
+        .contains(status)) {
+      try {
+        _disputeDossier = await widget.api.disputeByBooking(widget.bookingId);
+      } catch (_) {
+        _disputeDossier = null;
+      }
+    } else {
+      _disputeDossier = null;
+    }
+    return found;
   }
 
   void _showWorking(String message) {
@@ -199,14 +255,33 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
       if (!mounted) return;
       _showWorking('Đang gửi khiếu nại...');
       try {
-        await widget.api.post(
+        final res = await widget.api.post(
             '/bookings/${b['id']}/disputes', {'content': text.text.trim()});
+        final createdComplaintId =
+            res is Map ? int.tryParse('${res['complaintId']}') : null;
+        CustomerDataRefresh.instance.invalidate(const [
+          CustomerResource.bookings,
+          CustomerResource.complaints,
+          CustomerResource.notifications,
+        ]);
         if (!mounted) return;
         Navigator.of(context, rootNavigator: true).pop();
         setState(_reload);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Đã gửi khiếu nại. Tiền escrow vẫn được tạm giữ.'),
+          SnackBar(
+            content: const Text(
+              'Đã mở tranh chấp. Tiền escrow vẫn được tạm giữ.',
+            ),
+            action: SnackBarAction(
+              label: 'Mở hồ sơ',
+              onPressed: () {
+                if (!mounted) return;
+                _openDisputeCorrespondence(
+                  b,
+                  complaintId: createdComplaintId,
+                );
+              },
+            ),
           ),
         );
       } catch (e) {
@@ -266,6 +341,65 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
         );
       }
     }
+  }
+
+  Future<void> _openDisputeCorrespondence(
+    Map<String, dynamic> booking, {
+    int? complaintId,
+  }) async {
+    final resolvedComplaintId =
+        complaintId ?? int.tryParse('${_disputeDossier?['id'] ?? ''}');
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DisputeCorrespondenceScreen(
+          api: widget.api,
+          complaintId: resolvedComplaintId,
+          bookingId: widget.bookingId,
+          bookingSummary: booking,
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(_reload);
+    }
+  }
+
+  bool _hasBookingDisputeRecord(Map<String, dynamic> b, String status) {
+    if (status == 'DISPUTED') {
+      return true;
+    }
+    final d = _disputeDossier;
+    if (d == null) {
+      return false;
+    }
+    final dStatus = '${d['status'] ?? ''}'.toUpperCase();
+    final hasThread = d['messages'] is List && (d['messages'] as List).isNotEmpty;
+    if (status == 'SYSTEM_REVIEW') {
+      return true;
+    }
+    if ({'COMPLETED', 'CANCELLED'}.contains(status)) {
+      return dStatus == 'RESOLVED' ||
+          '${b['cancel_reason'] ?? ''}' == 'Admin refunded disputed booking' ||
+          hasThread;
+    }
+    return false;
+  }
+
+  bool get _isAwaitingCustomerEvidence {
+    final states = _disputeDossier?['responseStates'];
+    if (states is! List) {
+      return false;
+    }
+    for (final raw in states) {
+      if (raw is Map &&
+          '${raw['audience'] ?? ''}'.toUpperCase() == 'CUSTOMER') {
+        final flag = raw['awaitingResponse'];
+        if (flag == true || flag == 1 || flag == '1' || flag == 'true') {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   Future<void> _openChat(Map<String, dynamic> booking) async {
@@ -761,6 +895,129 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                                         AppColors.coral.withValues(alpha: .5)),
                                 shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(14)),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // Khối hồ sơ tranh chấp làm việc riêng với Admin
+                  if (_hasBookingDisputeRecord(b, status)) ...[
+                    const SizedBox(height: 16),
+                    LiquidGlassCard(
+                      radius: 20,
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: AppColors.coral.withValues(alpha: .14),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.fact_check_outlined,
+                                  color: AppColors.coral,
+                                  size: 20,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      status == 'DISPUTED'
+                                          ? 'Hồ sơ tranh chấp với Admin'
+                                          : 'Hồ sơ tranh chấp đã lưu',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 15,
+                                        color: AppColors.coral,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      status == 'DISPUTED'
+                                          ? 'Gửi giải trình, hình ảnh hoặc PDF riêng cho Admin PawCare xử lý.'
+                                          : 'Xem lại lịch sử trao đổi riêng và bằng chứng đã gửi.',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF94A3B8),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_isAwaitingCustomerEvidence) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.coral.withValues(alpha: .12),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: AppColors.coral.withValues(alpha: .32),
+                                ),
+                              ),
+                              child: const Row(
+                                children: [
+                                  Icon(
+                                    Icons.campaign_outlined,
+                                    size: 16,
+                                    color: AppColors.coral,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Admin đang yêu cầu bạn bổ sung giải trình hoặc bằng chứng.',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.coral,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            height: 46,
+                            child: FilledButton.icon(
+                              key: const ValueKey<String>(
+                                'open-dispute-correspondence',
+                              ),
+                              onPressed: () => _openDisputeCorrespondence(b),
+                              icon: const Icon(
+                                Icons.upload_file_rounded,
+                                size: 19,
+                              ),
+                              label: Text(
+                                status == 'DISPUTED'
+                                    ? 'Trao đổi & gửi bằng chứng'
+                                    : 'Xem hồ sơ tranh chấp',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.teal,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
                               ),
                             ),
                           ),

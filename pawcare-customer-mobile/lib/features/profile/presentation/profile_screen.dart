@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/network/api_messages.dart';
 import '../../../core/network/pawcare_api.dart';
+import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/state/inbox_unread_counts.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
@@ -731,7 +732,7 @@ class ProfileScreen extends StatelessWidget {
     ).whenComplete(code.dispose);
   }
 
-  // ── Sheet: Gửi khiếu nại ──
+  // ── Sheet: Gửi khiếu nại hỗ trợ thông thường ──
   void _complaint(BuildContext context) {
     final booking = TextEditingController();
     final content = TextEditingController();
@@ -741,8 +742,9 @@ class ProfileScreen extends StatelessWidget {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => LiquidModalSheet(
-        title: 'Gửi khiếu nại',
-        subtitle: 'PawCare tiếp nhận và xử lý sự cố trong vòng 24h',
+        title: 'Gửi khiếu nại hỗ trợ',
+        subtitle:
+            'Phản ánh chất lượng dịch vụ chung theo mã đơn (không khóa Escrow)',
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -757,13 +759,14 @@ class ProfileScreen extends StatelessWidget {
                       Border.all(color: AppColors.teal.withValues(alpha: .2)),
                 ),
                 child: const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.shield_outlined,
-                        color: AppColors.teal, size: 22),
+                    Icon(Icons.info_outline_rounded,
+                        color: AppColors.teal, size: 20),
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Tiền thanh toán được bảo lưu an toàn bởi hệ thống Escrow Protection cho đến khi dịch vụ hoàn tất thoả đáng.',
+                        'Đây là kênh phản ánh hỗ trợ thông thường. Nếu lịch hẹn đang ở trạng thái "Chờ bạn xác nhận" và bạn cần tạm dừng giải ngân Escrow để mở tranh chấp kèm bằng chứng với Admin, hãy bấm "Có vấn đề / Khiếu nại" ngay trong Chi tiết lịch hẹn.',
                         style: TextStyle(
                             fontSize: 12,
                             height: 1.35,
@@ -788,7 +791,7 @@ class ProfileScreen extends StatelessWidget {
                 controller: content,
                 maxLines: 4,
                 decoration: const InputDecoration(
-                  labelText: 'Nội dung khiếu nại',
+                  labelText: 'Nội dung phản ánh',
                   hintText:
                       'Mô tả chi tiết vấn đề phát sinh với bé hoặc dịch vụ...',
                   alignLabelWithHint: true,
@@ -798,23 +801,37 @@ class ProfileScreen extends StatelessWidget {
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: AppColors.coral),
                 onPressed: () async {
+                  final parsedBookingId = int.tryParse(booking.text.trim());
+                  final trimmedContent = content.text.trim();
+                  if (parsedBookingId == null || parsedBookingId <= 0) {
+                    _unavailable(
+                        sheetContext, 'Vui lòng nhập mã Booking hợp lệ.');
+                    return;
+                  }
+                  if (trimmedContent.isEmpty) {
+                    _unavailable(
+                        sheetContext, 'Vui lòng nhập nội dung phản ánh.');
+                    return;
+                  }
                   try {
                     await api.post('/complaints', {
-                      'bookingId': int.tryParse(booking.text),
-                      'content': content.text.trim(),
+                      'bookingId': parsedBookingId,
+                      'content': trimmedContent,
                     });
+                    CustomerDataRefresh.instance
+                        .invalidate(const [CustomerResource.complaints]);
                     if (sheetContext.mounted) {
                       Navigator.pop(sheetContext);
                       _unavailable(context,
-                          'Đã gửi khiếu nại. PawCare sẽ liên hệ bạn sớm nhất.');
+                          'Đã gửi phản ánh hỗ trợ. PawCare sẽ liên hệ bạn sớm nhất.');
                     }
                   } catch (e) {
                     if (sheetContext.mounted) {
-                      _unavailable(sheetContext, e.toString());
+                      _unavailable(sheetContext, ApiMessages.friendly(e));
                     }
                   }
                 },
-                child: const Text('Gửi khiếu nại'),
+                child: const Text('Gửi phản ánh'),
               ),
             ],
           ),

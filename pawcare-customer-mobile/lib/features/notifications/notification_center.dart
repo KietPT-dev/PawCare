@@ -12,6 +12,7 @@ import '../../core/widgets/ui.dart';
 import '../activity/presentation/activity_screen.dart';
 import '../activity/presentation/booking_detail_screen.dart';
 import '../chat/presentation/conversation_screen.dart';
+import '../disputes/presentation/dispute_correspondence_screen.dart';
 import '../wallet/presentation/wallet_screen.dart';
 
 @immutable
@@ -758,9 +759,21 @@ class NotificationCenter {
           MaterialPageRoute(builder: (_) => WalletScreen(api: api)),
         );
       } else if (type == 'DISPUTE' || type == 'COMPLAINT') {
-        await nav.push(
-          MaterialPageRoute(builder: (_) => ActivityScreen(api: api)),
-        );
+        if (refId != null) {
+          await nav.push(
+            MaterialPageRoute(
+              builder: (_) => DisputeCorrespondenceScreen(
+                api: api,
+                complaintId: refId,
+                fallbackNotification: snapshotItem,
+              ),
+            ),
+          );
+        } else {
+          await nav.push(
+            MaterialPageRoute(builder: (_) => ActivityScreen(api: api)),
+          );
+        }
       } else {
         await nav.push(
           MaterialPageRoute(

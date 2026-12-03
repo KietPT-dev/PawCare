@@ -6,6 +6,7 @@ import '../../../core/widgets/ui.dart';
 import '../../../core/utils/app_formatters.dart';
 import '../../../core/network/api_messages.dart';
 import '../../../core/state/customer_data_refresh.dart';
+import '../../disputes/presentation/dispute_correspondence_screen.dart';
 import 'booking_detail_screen.dart';
 
 class ActivityScreen extends StatefulWidget {
@@ -285,14 +286,40 @@ class _Card extends StatelessWidget {
       if (!c.mounted) return;
       _showWorking(c, 'Đang gửi khiếu nại...');
       try {
-        await api.post(
+        final res = await api.post(
             '/bookings/${b['id']}/disputes', {'content': text.text.trim()});
+        final createdComplaintId =
+            res is Map ? int.tryParse('${res['complaintId']}') : null;
+        final bookingId = int.tryParse('${b['id']}');
+        CustomerDataRefresh.instance.invalidate(const [
+          CustomerResource.bookings,
+          CustomerResource.complaints,
+          CustomerResource.notifications,
+        ]);
         if (c.mounted) Navigator.of(c, rootNavigator: true).pop();
         await changed();
         if (c.mounted) {
-          ScaffoldMessenger.of(c).showSnackBar(const SnackBar(
-              content:
-                  Text('Đã gửi khiếu nại. Tiền escrow vẫn được tạm giữ.')));
+          final nav = Navigator.of(c);
+          ScaffoldMessenger.of(c).showSnackBar(SnackBar(
+              content: const Text(
+                  'Đã mở tranh chấp. Tiền escrow vẫn được tạm giữ.'),
+              action: (createdComplaintId != null || bookingId != null)
+                  ? SnackBarAction(
+                      label: 'Mở hồ sơ',
+                      onPressed: () {
+                        if (!nav.mounted) return;
+                        nav
+                            .push(MaterialPageRoute(
+                                builder: (_) => DisputeCorrespondenceScreen(
+                                      api: api,
+                                      complaintId: createdComplaintId,
+                                      bookingId: bookingId,
+                                      bookingSummary: b,
+                                    )))
+                            .then((_) => changed());
+                      },
+                    )
+                  : null));
         }
       } catch (e) {
         if (c.mounted) Navigator.of(c, rootNavigator: true).pop();
@@ -504,7 +531,82 @@ class _Card extends StatelessWidget {
                           color: AppColors.coral,
                           fontSize: 13)),
                   if (complaint?['admin_response'] != null)
-                    Text('Phản hồi Admin: ${complaint!['admin_response']}')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                          'Phản hồi Admin: ${complaint!['admin_response']}'),
+                    ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final complaintId =
+                          int.tryParse('${complaint?['id'] ?? ''}');
+                      final bookingId = int.tryParse('${b['id']}');
+                      await Navigator.of(c).push(MaterialPageRoute(
+                        builder: (_) => DisputeCorrespondenceScreen(
+                          api: api,
+                          complaintId: complaintId,
+                          bookingId: bookingId,
+                          bookingSummary: b,
+                        ),
+                      ));
+                      await changed();
+                    },
+                    icon: const Icon(Icons.fact_check_outlined, size: 16),
+                    label: const Text('Trao đổi & gửi bằng chứng'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.teal,
+                      side: BorderSide(
+                          color: AppColors.teal.withValues(alpha: .45)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      textStyle: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ] else if ({'COMPLETED', 'CANCELLED'}.contains(status) &&
+                    complaint != null &&
+                    ('${complaint!['status'] ?? ''}'.toUpperCase() ==
+                            'RESOLVED' ||
+                        '${b['cancel_reason'] ?? ''}' ==
+                            'Admin refunded disputed booking')) ...[
+                  const Divider(height: 16),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final complaintId =
+                          int.tryParse('${complaint?['id'] ?? ''}');
+                      final bookingId = int.tryParse('${b['id']}');
+                      await Navigator.of(c).push(MaterialPageRoute(
+                        builder: (_) => DisputeCorrespondenceScreen(
+                          api: api,
+                          complaintId: complaintId,
+                          bookingId: bookingId,
+                          bookingSummary: b,
+                        ),
+                      ));
+                      await changed();
+                    },
+                    icon: const Icon(Icons.history_edu_outlined, size: 16),
+                    label: const Text('Xem hồ sơ tranh chấp đã xử lý'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      textStyle: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ] else if (complaint != null && status != 'SERVICE_DONE') ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Đã gửi phản ánh hỗ trợ (#${complaint!['id']})',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(c).colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
                 ],
                 if (status == 'COMPLETED') ...[
                   const Divider(height: 16),
