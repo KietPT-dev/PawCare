@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef } from 'react'
 import { api, rowsOf } from '../../shared/api'
 import { money, dateTime } from '../../shared/format'
 import { Empty, ErrorState, Loading, Status, Badge, Modal } from '../../shared/ui'
@@ -15,7 +15,7 @@ const STATUS_GROUPS = [
   { id: 'CANCELLED', label: 'Đã hủy' },
 ]
 
-export default function BookingsPage({ token, onMutated, onOpenMessages }) {
+export default function BookingsPage({ token, onMutated, onOpenMessages, focusBooking }) {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -28,6 +28,7 @@ export default function BookingsPage({ token, onMutated, onOpenMessages }) {
   const [detail, setDetail] = useState(null)
   const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const handledFocusNonceRef = useRef(null)
 
   const load = async (isManual = false) => {
     if (isManual) setRefreshing(true)
@@ -66,6 +67,21 @@ export default function BookingsPage({ token, onMutated, onOpenMessages }) {
     setDetail(x)
     setNote(x.provider_note || '')
   }
+
+  useEffect(() => {
+    if (!focusBooking?.nonce || handledFocusNonceRef.current === focusBooking.nonce) return
+    const targetId = Number(focusBooking.bookingId)
+    const matched = rows.find(x => Number(x.id) === targetId) || focusBooking.booking
+    if (matched) {
+      handledFocusNonceRef.current = focusBooking.nonce
+      setQuery('')
+      setStatus('')
+      setDate('')
+      open(matched)
+    } else if (!loading) {
+      handledFocusNonceRef.current = focusBooking.nonce
+    }
+  }, [focusBooking, rows, loading])
 
   async function transition(next) {
     const isReject = next === 'REJECTED'

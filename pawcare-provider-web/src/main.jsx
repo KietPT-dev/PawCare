@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState } from 'react'
 import './styles.css'
 import { api, rowsOf } from './shared/api'
 import { dateTime } from './shared/format'
@@ -14,6 +14,8 @@ import OperationsPage from './features/operations/OperationsPage'
 import WalletPage from './features/wallet/WalletPage'
 import ReportsPage from './features/reports/ReportsPage'
 import Notifications from './features/notifications/Notifications'
+import { isNotificationRead } from './features/notifications/notificationModel'
+import { useNotificationCenter } from './features/notifications/useNotificationCenter'
 import ReviewsPage from './features/reviews/ReviewsPage'
 import ProviderStoreSettings from './features/profile/ProviderStoreSettings'
 import MessagesPage from './features/messages/MessagesPage'
@@ -43,7 +45,6 @@ function App() {
   const [page, setPage] = useState('dashboard')
   const [bookings, setBookings] = useState([])
   const [dashboard, setDashboard] = useState({})
-  const [notifications, setNotifications] = useState([])
   const [notice, setNotice] = useState('')
   const [account, setAccount] = useState(null)
   const [authScreen, setAuthScreen] = useState(() => {
@@ -56,11 +57,21 @@ function App() {
   const [syncing, setSyncing] = useState(false)
   const [lastSyncTime, setLastSyncTime] = useState('')
 
+  // Notification navigation targets
+  const [focusBooking, setFocusBooking] = useState(null)
+  const [targetConversation, setTargetConversation] = useState(null)
+
   // Topbar dropdown states
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false)
   const [userDropdownOpen, setUserDropdownOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [settingsModalOpen, setSettingsModalOpen] = useState(false)
+
+  const notifCenter = useNotificationCenter({
+    token,
+    cachedBookings: bookings,
+    onBookingsLoaded: setBookings,
+  })
 
   // Profile info
   let profile = {}
@@ -73,9 +84,19 @@ function App() {
 
   const logout = () => {
     Object.values(storage).forEach(k => localStorage.removeItem(k))
+    notifCenter.resetSession()
     setToken('')
     setRefresh('')
     setAccount(null)
+    setBookings([])
+    setDashboard({})
+    setFocusBooking(null)
+    setTargetConversation(null)
+    setNotifDropdownOpen(false)
+    setUserDropdownOpen(false)
+    setMobileMenuOpen(false)
+    setSettingsModalOpen(false)
+    setPage('dashboard')
   }
 
   const login = s => {
@@ -90,15 +111,14 @@ function App() {
     if (!token) return
     setSyncing(true)
     try {
-      const [b, d, n, currentAccount] = await Promise.all([
+      const [b, d, , currentAccount] = await Promise.all([
         api('/bookings', {}, token),
         api('/provider/dashboard', {}, token),
-        api('/notifications', {}, token).catch(() => []),
+        notifCenter.refreshNotifications({ silent: notifCenter.initialized }).catch(() => []),
         api('/auth/me', {}, token).catch(() => null)
       ])
       setBookings(rowsOf(b))
       setDashboard(d)
-      setNotifications(rowsOf(n))
       if (currentAccount) setAccount(currentAccount)
       setNotice('')
       const now = new Date()
@@ -122,6 +142,13 @@ function App() {
   useEffect(() => {
     reload()
   }, [token])
+
+  useEffect(() => {
+    if (!token) return
+    if (notifDropdownOpen || page === 'notifications') {
+      notifCenter.refreshNotifications({ silent: notifCenter.initialized }).catch(() => {})
+    }
+  }, [token, notifDropdownOpen, page])
 
   useEffect(() => {
     if (!verificationCooldown) return
@@ -232,20 +259,89 @@ function App() {
     )
   }
 
-  const unreadNotifs = notifications.filter(n => !n.is_read)
-  const unreadCount = unreadNotifs.length
+  const notifications = notifCenter.notifications
+  const unreadCount = notifCenter.unreadCount
+
+  const handleNotificationOutcome = outcome => {
+    setNotifDropdownOpen(false)
+    setMobileMenuOpen(false)
+    if (!outcome) return
+
+    if (outcome.destination === 'bookings') {
+      setFocusBooking({
+        bookingId: outcome.bookingId,
+        booking: outcome.booking,
+        nonce: `${Date.now()}-${Math.random()}`,
+      })
+      setPage('bookings')
+      return
+    }
+
+    if (outcome.destination === 'messages') {
+      setTargetConversation({ ...outcome.conversation })
+      setPage('messages')
+      return
+    }
+
+    if (outcome.destination === 'provider_settings') {
+      setSettingsModalOpen(true)
+      return
+    }
+
+    if (outcome.destination === 'notifications') {
+      setPage('notifications')
+      return
+    }
+
+    setPage(outcome.destination)
+  }
+
+  const handleOpenNotification = item => {
+    setNotifDropdownOpen(false)
+    return notifCenter.openNotification(item, {
+      onNavigate: handleNotificationOutcome,
+    })
+  }
 
   const content = {
     dashboard: <Dashboard bookings={bookings} dashboard={dashboard} onNavigate={setPage} onRefresh={reload} />,
-    bookings: <BookingsPage token={token} onMutated={reload} onOpenMessages={() => setPage('messages')} />,
+    bookings: (
+      <BookingsPage
+        token={token}
+        focusBooking={focusBooking}
+        onMutated={reload}
+        onOpenMessages={() => {
+          setTargetConversation(null)
+          setPage('messages')
+        }}
+      />
+    ),
     services: <OperationsPage kind="services" token={token} />,
     staff: <OperationsPage kind="staff" token={token} />,
     schedules: <OperationsPage kind="schedules" token={token} />,
     wallet: <WalletPage token={token} />,
     reports: <ReportsPage token={token} />,
-    notifications: <Notifications token={token} onBooking={() => setPage('bookings')} />,
+    notifications: (
+      <Notifications
+        token={token}
+        notifications={notifications}
+        unreadCount={unreadCount}
+        loading={notifCenter.loading}
+        refreshing={notifCenter.refreshing}
+        loadError={notifCenter.loadError}
+        actionError={notifCenter.actionError}
+        successMsg={notifCenter.successMsg}
+        selectedDetail={notifCenter.selectedDetail}
+        onRefresh={({ manual } = {}) => notifCenter.refreshNotifications({ manual }).catch(() => {})}
+        onReadAll={notifCenter.markAllRead}
+        onOpenNotification={handleOpenNotification}
+        onDismissDetail={notifCenter.clearSelectedDetail}
+        onClearActionError={notifCenter.clearActionError}
+        onBooking={() => setPage('bookings')}
+      />
+    ),
     reviews: <ReviewsPage token={token} />,
-    messages: <MessagesPage token={token} />,
+    messages: <MessagesPage token={token} initialConversation={targetConversation} />,
   }[page]
 
   return (
@@ -289,6 +385,12 @@ function App() {
                 key={item.key}
                 className={`nav-link ${isActive ? 'active' : ''}`}
                 onClick={() => {
+                  if (item.key === 'notifications') {
+                    notifCenter.clearSelectedDetail()
+                  }
+                  if (item.key === 'messages') {
+                    setTargetConversation(null)
+                  }
                   setPage(item.key)
                   setMobileMenuOpen(false)
                 }}
@@ -385,20 +487,24 @@ function App() {
                   </div>
                   <div className="notif-preview-list">
                     {notifications.length > 0 ? (
-                      notifications.slice(0, 4).map(n => (
-                        <div
-                          key={n.id}
-                          className={`notif-preview-item ${!n.is_read ? 'unread' : ''}`}
-                          onClick={() => {
-                            setNotifDropdownOpen(false)
-                            setPage('notifications')
-                          }}
-                        >
-                          <div className="notif-preview-title">{n.title}</div>
-                          <div className="notif-preview-content">{n.content}</div>
-                          <div className="notif-preview-time">{dateTime(n.created_at)}</div>
-                        </div>
-                      ))
+                      notifications.slice(0, 6).map(n => {
+                        const unread = !isNotificationRead(n)
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            className={`notif-preview-item ${unread ? 'unread' : 'read'}`}
+                            onClick={() => handleOpenNotification(n)}
+                          >
+                            <div className="notif-preview-title-row">
+                              <span className="notif-preview-title">{n.title}</span>
+                              {unread && <span className="unread-dot" title="Chưa đọc" />}
+                            </div>
+                            <div className="notif-preview-content">{n.content}</div>
+                            <div className="notif-preview-time">{dateTime(n.created_at)}</div>
+                          </button>
+                        )
+                      })
                     ) : (
                       <div className="empty-state" style={{ padding: '24px 12px' }}>
                         <p className="empty-state-note">Chưa có thông báo nào mới</p>
@@ -410,6 +516,7 @@ function App() {
                     className="dropdown-view-all"
                     onClick={() => {
                       setNotifDropdownOpen(false)
+                      notifCenter.clearSelectedDetail()
                       setPage('notifications')
                     }}
                   >
@@ -499,6 +606,33 @@ function App() {
         {/* Content Body */}
         <div className="content">
           {notice && <div className="error-alert">⚠ {notice}</div>}
+          {page !== 'notifications' && notifCenter.actionError && (
+            <div className="error-alert" role="alert">
+              <div className="error-alert-icon">
+                <Icons.AlertCircle size={18} />
+              </div>
+              <div className="error-alert-content">
+                <strong>Thông báo:</strong> {notifCenter.actionError}
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="error-alert-retry"
+                  onClick={() => notifCenter.refreshNotifications({ manual: true }).catch(() => {})}
+                >
+                  <Icons.Refresh size={14} /> Đồng bộ lại
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  aria-label="Đóng thông báo lỗi"
+                  onClick={notifCenter.clearActionError}
+                >
+                  <Icons.Close size={14} />
+                </button>
+              </div>
+            </div>
+          )}
           {(account?.emailVerified === false || account?.emailVerified === 0) && (
             <div className="approval email-verification-banner" role="status">
               <div><strong>Email chưa được xác minh</strong><span>Xác minh email để tăng độ an toàn cho tài khoản Provider.</span></div>
