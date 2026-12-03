@@ -290,3 +290,29 @@ If a customer lacks a baseline or has fewer than
 `PAWCARE_AI_RISK_MINIMUM_PRIOR_PAYMENTS` previous payments, HIGH is capped to
 MEDIUM unless configured extreme velocity/failure thresholds are met. This only
 creates an alert; an Admin retains every decision affecting business state.
+
+## Trao đổi và bằng chứng tranh chấp Booking
+
+Migration `database/023_dispute_evidence.sql` tạo lịch sử bất biến, tệp riêng tư và trạng thái chờ phản hồi. Áp dụng sau 022 trên cùng database của API và Bonita. Hồ sơ `complaints` cũ vẫn đọc được; chức năng này không đổi trạng thái Booking hoặc Escrow. Giới hạn cấu hình máy chủ HTTP và MySQL `max_allowed_packet` phải đủ cho tối đa 3 tệp, mỗi tệp 2 MiB, được mã hóa base64 trong JSON. Sao lưu database cần bao gồm bảng `dispute_attachments` vì nội dung tệp được lưu trong LONGBLOB.
+
+Customer/Provider dùng access token hiện tại:
+
+- `GET /api/v1/disputes/{complaintId}` hoặc `GET /api/v1/bookings/{bookingId}/dispute` (hồ sơ mới nhất): trả `id`, `bookingId`, `status`, `createdAt`, `messages`, `responseStates`. Nội dung khiếu nại ban đầu `content` chỉ hiển thị Customer và Admin.
+- `POST /api/v1/disputes/{complaintId}/messages`: JSON ví dụ `{"clientMessageId":"uuid-cua-client","content":"Thông tin bổ sung","attachments":[{"filename":"anh.png","data":"BASE64"}]}`. Trả `{"ids":[123],"idempotent":false}`. `clientMessageId` tối đa 80 ký tự, duy nhất theo người gửi/hồ sơ; giữ nguyên khi thử lại. Cùng mã với nội dung khác trả 409.
+- `GET /api/v1/disputes/attachments/{attachmentId}` trả dữ liệu nhị phân dưới dạng tệp đính kèm, sau khi xác thực và kiểm tra quyền.
+
+Tối đa 3 tệp/tin, mỗi tệp tối đa 2 MiB; PNG, JPEG hoặc PDF; server kiểm tra định dạng và giới hạn ảnh 25 triệu pixel. `data` là base64 thuần, không kèm tiền tố data URL. Tên tệp không chứa dấu phân cách đường dẫn hoặc ký tự điều khiển. Không có URL công khai. Cần có nội dung văn bản từ 1 đến 5000 ký tự. Hồ sơ đóng chỉ đọc (gửi trả 409). Không có API sửa/xóa lịch sử. Lỗi xác thực trả 401, không thuộc Booking hoặc sai nhánh riêng tư trả 403, không tồn tại trả 404, dữ liệu không hợp lệ trả 400.
+
+Mỗi bản ghi thuộc `audience=CUSTOMER` hoặc `PROVIDER`. Mỗi bên chỉ thấy nhánh của mình; Admin thấy cả hai. Admin gửi thêm `audience` (`CUSTOMER`, `PROVIDER`, `BOTH`) và `messageType` (`MESSAGE`, `REQUEST`). Với `BOTH`, hệ thống tạo hai bản ghi riêng. `REQUEST` đặt `awaitingResponse` cho nhánh nhận; khi bên đó phản hồi cờ được xóa. Tin Admin gửi tạo notification chung cho bên nhận; tin của một bên tạo notification chung cho các tài khoản Admin đang hoạt động, không chứa nội dung riêng. Mọi lần đọc tệp và thao tác Admin được audit.
+
+### Bonita Admin
+
+Deploy REST extension `pawcareAPI` mới và cấp permission `pawcare_api` theo cơ chế hiện có. Phiên Bonita phải ánh xạ tới PawCare Admin đang hoạt động; extension kiểm tra trước khi chuyển yêu cầu. Cấu hình **cùng giá trị bí mật ngẫu nhiên tối thiểu 32 ký tự** qua `PAWCARE_DISPUTE_BRIDGE_TOKEN` trong môi trường public-api và tiến trình Bonita; đặt `PAWCARE_DISPUTE_BRIDGE_URL` trong Bonita tới gốc public-api. Mặc định URL là `http://127.0.0.1:8081` cho local. Khi chạy qua mạng, dùng HTTPS và giới hạn truy cập endpoint nội bộ; không đưa token vào client hoặc log. Khởi động lại cả hai tiến trình sau khi cấu hình.
+
+Từ trình duyệt Bonita, gọi extension cùng phiên/CSRF thông thường:
+
+- `GET /bonita/API/extension/dispute-evidence?mode=detail&id={complaintId}`
+- `POST /bonita/API/extension/dispute-evidence?mode=message&id={complaintId}` với body giống API gửi tin cộng `audience` và `messageType`.
+- `GET /bonita/API/extension/dispute-evidence?mode=attachment&id={attachmentId}` trả JSON `filename`, `mediaType`, `data` (base64) để giao diện tải tệp. Chỉ Admin được gọi. Không cache nội dung này ở client.
+
+Các endpoint `/api/v1/internal/bonita-disputes/...` chỉ dành cho bridge máy chủ, xác thực token riêng và xác nhận profile Admin còn hoạt động. Không gọi trực tiếp từ UI.

@@ -135,6 +135,10 @@ class PawcareService {
             return handleFinance(method)
         }
 
+        if (action == 'dispute-evidence') {
+            return handleDisputeEvidence(method)
+        }
+
         if (action == 'conversation-reports') {
             return handleConversationReports(method)
         }
@@ -767,6 +771,43 @@ class PawcareService {
             default:
                 throw new ApiException(405, "Method ${method} is not allowed for finance")
         }
+    }
+
+    /** The session is verified here; the shared credential stays on the server. */
+    private Object handleDisputeEvidence(String method) {
+        Map profile = requireProfile(currentProfile(false))
+        if (!isAdmin(profile)) throw new ApiException(403, 'Admin permission is required')
+        String token = System.getenv('PAWCARE_DISPUTE_BRIDGE_TOKEN') ?: ''
+        String base = System.getenv('PAWCARE_DISPUTE_BRIDGE_URL') ?: 'http://127.0.0.1:8081'
+        if (token.length() < 32) throw new ApiException(503, 'Dispute bridge is not configured')
+        String mode = query('mode') ?: 'detail'
+        Long id = asLong(query('id'), 'id')
+        if (id <= 0 || !(mode in ['detail','attachment','message']) || (mode == 'message' ? method != 'POST' : method != 'GET')) throw new ApiException(400, 'Invalid dispute bridge request')
+        String suffix = mode == 'attachment' ? "/attachments/${id}" : "/${id}" + (mode == 'message' ? '/messages' : '')
+        java.net.HttpURLConnection conn = null
+        try {
+            conn = (java.net.HttpURLConnection) new URL(base.replaceAll('/+$','') + '/api/v1/internal/bonita-disputes' + suffix).openConnection()
+            conn.requestMethod = method
+            conn.connectTimeout = 5000
+            conn.readTimeout = 15000
+            conn.setRequestProperty('X-Pawcare-Dispute-Token', token)
+            conn.setRequestProperty('X-Pawcare-Admin-Id', String.valueOf(profile.id))
+            conn.setRequestProperty('Accept', 'application/json')
+            if (method == 'POST') {
+                conn.doOutput = true
+                conn.setRequestProperty('Content-Type', 'application/json')
+                byte[] data = JsonOutput.toJson(requestBody()).getBytes('UTF-8')
+                if (data.length > 9 * 1024 * 1024) throw new ApiException(413, 'Request too large')
+                conn.outputStream.withCloseable { it.write(data) }
+            }
+            int status = conn.responseCode
+            if (status < 200 || status >= 300) throw new ApiException(status >= 400 && status < 500 ? status : 502, 'Không thể xử lý hồ sơ tranh chấp')
+            Object result = new JsonSlurper().parse(conn.inputStream, 'UTF-8')
+            if (!(result instanceof Map)) throw new ApiException(502, 'Invalid dispute bridge response')
+            return result
+        } catch (ApiException e) { throw e }
+          catch (Exception ignored) { throw new ApiException(502, 'Không thể kết nối dịch vụ tranh chấp') }
+          finally { if (conn != null) conn.disconnect() }
     }
 
     /**
