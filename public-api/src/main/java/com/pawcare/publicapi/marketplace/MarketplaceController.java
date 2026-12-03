@@ -352,14 +352,48 @@ public class MarketplaceController {
         customer(p);own("SELECT id FROM reviews WHERE id=? AND customer_profile_id=?",id,p.profileId());db.update("DELETE FROM reviews WHERE id=?",id);return Map.of("success",true,"id",id);
     }
     @GetMapping("/notifications")
-    public List<Map<String,Object>> notifications(@CurrentUser CurrentPrincipal p) { return db.queryForList("SELECT * FROM notifications WHERE recipient_profile_id=? ORDER BY created_at DESC",p.profileId()); }
+    public List<Map<String,Object>> notifications(@CurrentUser CurrentPrincipal p,
+                                                  @RequestParam(required=false) Integer page,
+                                                  @RequestParam(required=false) Integer size,
+                                                  HttpServletResponse response) {
+        long unread = countUnreadNotifications(p.profileId());
+        if (response != null) {
+            response.setHeader("X-Unread-Count", String.valueOf(unread));
+        }
+        if (size == null) {
+            return db.queryForList("SELECT * FROM notifications WHERE recipient_profile_id=? ORDER BY created_at DESC, id DESC", p.profileId());
+        }
+        int safePage = page == null ? 0 : Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        if (response != null) {
+            response.setHeader("X-Page", String.valueOf(safePage));
+            response.setHeader("X-Page-Size", String.valueOf(safeSize));
+        }
+        return db.queryForList("SELECT * FROM notifications WHERE recipient_profile_id=? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                p.profileId(), safeSize, (long) safePage * safeSize);
+    }
+    public List<Map<String,Object>> notifications(CurrentPrincipal p) {
+        return notifications(p, null, null, null);
+    }
+    @GetMapping("/notifications/unread-count")
+    public Map<String,Object> unreadNotifications(@CurrentUser CurrentPrincipal p) {
+        return Map.of("unreadCount", countUnreadNotifications(p.profileId()));
+    }
     @PutMapping("/notifications/{id}/read")
-    public Map<String,Object> read(@CurrentUser CurrentPrincipal p,@PathVariable long id) { db.update("UPDATE notifications SET is_read=1,read_at=CURRENT_TIMESTAMP WHERE id=? AND recipient_profile_id=?",id,p.profileId());return Map.of("success",true,"id",id); }
+    @Transactional
+    public Map<String,Object> read(@CurrentUser CurrentPrincipal p,@PathVariable long id) {
+        int updated = db.update("UPDATE notifications SET is_read=1,read_at=COALESCE(read_at,CURRENT_TIMESTAMP) WHERE id=? AND recipient_profile_id=? AND is_read=0", id, p.profileId());
+        return Map.of("success", true, "id", id, "updated", updated, "unreadCount", countUnreadNotifications(p.profileId()));
+    }
     @PutMapping("/notifications/read-all")
     @Transactional
     public Map<String,Object> readAll(@CurrentUser CurrentPrincipal p) {
         int updated = db.update("UPDATE notifications SET is_read=1,read_at=CURRENT_TIMESTAMP WHERE recipient_profile_id=? AND is_read=0", p.profileId());
-        return Map.of("success", true, "updated", updated);
+        return Map.of("success", true, "updated", updated, "unreadCount", countUnreadNotifications(p.profileId()));
+    }
+    private long countUnreadNotifications(long profileId) {
+        Long count = db.queryForObject("SELECT COUNT(*) FROM notifications WHERE recipient_profile_id=? AND is_read=0", Long.class, profileId);
+        return count == null ? 0L : count;
     }
 
     // Customer care notes ---------------------------------------------------

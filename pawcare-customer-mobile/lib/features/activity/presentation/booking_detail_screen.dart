@@ -10,10 +10,15 @@ import '../../booking/presentation/booking_checkout_screen.dart';
 import '../../chat/presentation/conversation_screen.dart';
 
 class BookingDetailScreen extends StatefulWidget {
-  const BookingDetailScreen(
-      {super.key, required this.api, required this.bookingId});
+  const BookingDetailScreen({
+    super.key,
+    required this.api,
+    required this.bookingId,
+    this.fallbackNotification,
+  });
   final PawCareApi api;
   final int bookingId;
+  final Map<String, dynamic>? fallbackNotification;
 
   @override
   State<BookingDetailScreen> createState() => _BookingDetailScreenState();
@@ -28,12 +33,16 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
     _reload();
   }
 
-  void _reload() => _booking = _load();
+  void _reload() {
+    _booking = _load();
+  }
 
   Future<Map<String, dynamic>?> _load() async {
     final bookings = await widget.api.list('/bookings');
     for (final booking in bookings) {
-      if ('${booking['id']}' == '${widget.bookingId}') return booking;
+      if ('${booking['id']}' == '${widget.bookingId}') {
+        return booking;
+      }
     }
     return null;
   }
@@ -317,7 +326,115 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
             if (snapshot.connectionState != ConnectionState.done) {
               return const Center(child: CircularProgressIndicator());
             }
-            if (snapshot.hasError || snapshot.data == null) {
+            if (snapshot.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.cloud_off_outlined,
+                          size: 48, color: AppColors.coral),
+                      const SizedBox(height: 12),
+                      Text(
+                        ApiMessages.friendly(snapshot.error),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: () => setState(_reload),
+                        child: const Text('Tải lại'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            if (snapshot.data == null) {
+              final fallback = widget.fallbackNotification;
+              if (fallback != null) {
+                final title = '${fallback['title'] ?? 'Thông báo'}';
+                final rawContent =
+                    '${fallback['content'] ?? fallback['message'] ?? ''}';
+                final content =
+                    AppFormatters.replaceRawStatusInNotification(rawContent);
+                final time = AppFormatters.relativeTime(
+                    fallback['created_at'] ?? fallback['createdAt']);
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+                  children: [
+                    LiquidGlassCard(
+                      radius: 22,
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: onSurface,
+                            ),
+                          ),
+                          if (time.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              time,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark
+                                    ? const Color(0xFF94A3B8)
+                                    : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                          if (content.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              content,
+                              style: TextStyle(
+                                fontSize: 14,
+                                height: 1.45,
+                                color: onSurface,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppColors.coral.withValues(alpha: .10),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: AppColors.coral.withValues(alpha: .28),
+                              ),
+                            ),
+                            child: const Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(Icons.info_outline_rounded,
+                                    size: 18, color: AppColors.coral),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Lịch hẹn liên kết với thông báo này không còn tồn tại hoặc đã bị xóa.',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      height: 1.35,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
               return Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

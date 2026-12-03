@@ -94,6 +94,22 @@ public class ChatService {
                 """, principal.profileId(), principal.profileId(), principal.profileId(), principal.profileId(), safeSize, (long) safePage * safeSize);
     }
 
+    public long countUnreadMessages(CurrentPrincipal principal) {
+        providerAccess.requireApprovedIfProvider(principal);
+        Long total = db.queryForObject("""
+                SELECT COUNT(*)
+                FROM chat_messages cm
+                JOIN conversations c ON c.id=cm.conversation_id
+                JOIN providers provider_account ON provider_account.owner_profile_id=c.provider_profile_id
+                     AND provider_account.status='APPROVED' AND provider_account.is_active=1
+                LEFT JOIN conversation_read_states rs ON rs.conversation_id=c.id AND rs.profile_id=?
+                WHERE (c.customer_profile_id=? OR c.provider_profile_id=?)
+                  AND cm.sender_profile_id<>?
+                  AND (rs.last_read_message_id IS NULL OR cm.id>rs.last_read_message_id)
+                """, Long.class, principal.profileId(), principal.profileId(), principal.profileId(), principal.profileId());
+        return total == null ? 0L : total;
+    }
+
     public List<Map<String, Object>> messages(CurrentPrincipal principal, long conversationId, Long beforeId, int size) {
         providerAccess.requireApprovedIfProvider(principal);
         requireConversationProviderApproved(requireParticipant(principal, conversationId));
@@ -103,8 +119,8 @@ public class ChatService {
         if (beforeId != null) { before = " AND m.id<?"; args.add(beforeId); }
         args.add(safeSize);
         List<Map<String, Object>> newestFirst = db.queryForList("""
-                SELECT m.id,m.conversation_id,m.sender_profile_id,m.content,m.sent_at,m.recalled_at,
-                       u.full_name sender_name
+                SELECT m.id,m.conversation_id,m.sender_profile_id,m.client_message_id,m.client_message_id AS clientMessageId,
+                       m.content,m.sent_at,m.recalled_at,u.full_name sender_name
                 FROM chat_messages m JOIN user_profiles u ON u.id=m.sender_profile_id
                 WHERE m.conversation_id=?%s ORDER BY m.id DESC LIMIT ?
                 """.formatted(before), prepend(conversationId, args));
@@ -119,33 +135,64 @@ public class ChatService {
         if (!"OPEN".equals(String.valueOf(conversation.get("status")))) throw new ApiException(409, "Conversation is closed");
         String content = request.content().trim();
         if (content.isBlank()) throw new ApiException(400, "content must not be blank");
-        Map<String, Object> existing = one("SELECT id,conversation_id,sender_profile_id,content,sent_at,recalled_at FROM chat_messages WHERE conversation_id=? AND sender_profile_id=? AND client_message_id=?",
+        Map<String, Object> existing = one("SELECT id,conversation_id,sender_profile_id,client_message_id,client_message_id AS clientMessageId,content,sent_at,recalled_at FROM chat_messages WHERE conversation_id=? AND sender_profile_id=? AND client_message_id=?",
                 conversationId, principal.profileId(), request.clientMessageId().trim());
         if (existing != null) return existing;
+        // Acquire exclusive row lock on conversations before inserting into child
+        // chat_messages so simultaneous sends never hit MySQL FK S->X deadlock.
+        db.update("UPDATE conversations SET last_message_at=CURRENT_TIMESTAMP WHERE id=?", conversationId);
         try {
             db.update("INSERT INTO chat_messages(conversation_id,sender_profile_id,client_message_id,content) VALUES(?,?,?,?)",
                     conversationId, principal.profileId(), request.clientMessageId().trim(), content);
         } catch (DuplicateKeyException ignored) {
-            return one("SELECT id,conversation_id,sender_profile_id,content,sent_at,recalled_at FROM chat_messages WHERE conversation_id=? AND sender_profile_id=? AND client_message_id=?",
+            return one("SELECT id,conversation_id,sender_profile_id,client_message_id,client_message_id AS clientMessageId,content,sent_at,recalled_at FROM chat_messages WHERE conversation_id=? AND sender_profile_id=? AND client_message_id=?",
                     conversationId, principal.profileId(), request.clientMessageId().trim());
         }
         long messageId = lastId();
-        db.update("UPDATE conversations SET last_message_at=CURRENT_TIMESTAMP WHERE id=?", conversationId);
         long recipient = otherParticipant(conversation, principal.profileId());
         notifications.notifyOnce(recipient, "Tin nhắn mới", "Bạn có một tin nhắn mới về lịch hẹn.", "CHAT_MESSAGE", "CONVERSATION", conversationId, "chat-message:" + messageId);
-        return one("SELECT id,conversation_id,sender_profile_id,content,sent_at,recalled_at FROM chat_messages WHERE id=?", messageId);
+        return one("SELECT id,conversation_id,sender_profile_id,client_message_id,client_message_id AS clientMessageId,content,sent_at,recalled_at FROM chat_messages WHERE id=?", messageId);
     }
 
     @Transactional
     public Map<String, Object> markRead(CurrentPrincipal principal, long conversationId) {
+        return markRead(principal, conversationId, null);
+    }
+
+    @Transactional
+    public Map<String, Object> markRead(CurrentPrincipal principal, long conversationId, Long upToMessageId) {
         providerAccess.requireApprovedIfProvider(principal);
         requireConversationProviderApproved(requireParticipant(principal, conversationId));
-        Long latest = db.queryForObject("SELECT MAX(id) FROM chat_messages WHERE conversation_id=?", Long.class, conversationId);
+        Long latest = upToMessageId != null
+                ? db.queryForObject("SELECT MAX(id) FROM chat_messages WHERE conversation_id=? AND id<=?", Long.class, conversationId, upToMessageId)
+                : db.queryForObject("SELECT MAX(id) FROM chat_messages WHERE conversation_id=?", Long.class, conversationId);
         ensureReadState(conversationId, principal.profileId());
-        db.update("UPDATE conversation_read_states SET last_read_message_id=?,last_read_at=CURRENT_TIMESTAMP WHERE conversation_id=? AND profile_id=?",
-                latest, conversationId, principal.profileId());
+        db.update("""
+                UPDATE conversation_read_states
+                SET last_read_message_id=CASE
+                        WHEN ? IS NULL THEN last_read_message_id
+                        WHEN last_read_message_id IS NULL OR ?>last_read_message_id THEN ?
+                        ELSE last_read_message_id
+                    END,
+                    last_read_at=CURRENT_TIMESTAMP
+                WHERE conversation_id=? AND profile_id=?
+                """, latest, latest, latest, conversationId, principal.profileId());
+        Long effectiveLastRead = db.queryForObject("SELECT last_read_message_id FROM conversation_read_states WHERE conversation_id=? AND profile_id=?",
+                Long.class, conversationId, principal.profileId());
+        if (effectiveLastRead == null) effectiveLastRead = latest;
+        Long remaining = db.queryForObject("""
+                SELECT COUNT(*)
+                FROM chat_messages cm
+                LEFT JOIN conversation_read_states rs ON rs.conversation_id=cm.conversation_id AND rs.profile_id=?
+                WHERE cm.conversation_id=? AND cm.sender_profile_id<>?
+                  AND (rs.last_read_message_id IS NULL OR cm.id>rs.last_read_message_id)
+                """, Long.class, principal.profileId(), conversationId, principal.profileId());
         Map<String,Object> result = new java.util.LinkedHashMap<>();
-        result.put("success", true); result.put("conversationId", conversationId); result.put("lastReadMessageId", latest);
+        result.put("success", true);
+        result.put("conversationId", conversationId);
+        result.put("lastReadMessageId", effectiveLastRead);
+        result.put("unreadCount", remaining == null ? 0L : remaining);
+        result.put("totalUnreadCount", countUnreadMessages(principal));
         return result;
     }
 

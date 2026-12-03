@@ -7,6 +7,8 @@ import '../features/auth/auth_deep_link.dart';
 import '../features/auth/presentation/reset_password_screen.dart';
 import '../core/network/pawcare_api.dart';
 import '../core/storage/session_store.dart';
+import '../features/chat/chat_sync_controller.dart';
+import '../features/notifications/notification_center.dart';
 import 'customer_shell.dart';
 
 class PawCareApp extends StatefulWidget {
@@ -44,14 +46,17 @@ class _PawCareAppState extends State<PawCareApp> {
 
   void _receiveLink(Uri uri) {
     final link = AuthDeepLink.parse(uri);
-    if (link == null)
+    if (link == null) {
       return _showMessage('Liên kết không hợp lệ hoặc đã thiếu thông tin.');
+    }
     _pendingLink = link;
     _openPendingLink();
   }
 
   Future<void> _openPendingLink() async {
-    if (!_ready || _pendingLink == null) return;
+    if (!_ready || _pendingLink == null) {
+      return;
+    }
     final link = _pendingLink!;
     _pendingLink = null;
     if (link.kind == AuthDeepLinkKind.resetPassword) {
@@ -59,12 +64,14 @@ class _PawCareAppState extends State<PawCareApp> {
           MaterialPageRoute(
               builder: (_) =>
                   ResetPasswordScreen(api: _api, token: link.token)));
-      if (result == true)
+      if (result == true) {
         _showMessage('Đặt lại mật khẩu thành công. Hãy đăng nhập.');
+      }
       return;
     }
-    if (_session == null)
+    if (_session == null) {
       return _showMessage('Hãy đăng nhập để xác minh email của bạn.');
+    }
     try {
       await _api.confirmEmailVerification(link.token);
       _profileUpdated(
@@ -77,9 +84,10 @@ class _PawCareAppState extends State<PawCareApp> {
 
   void _showMessage(String message) {
     final context = _navigatorKey.currentContext;
-    if (context != null)
+    if (context != null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   Future<void> _restore() async {
@@ -89,17 +97,36 @@ class _PawCareAppState extends State<PawCareApp> {
       if (savedUrl != null && widget.api == null) _api.useBaseUrl(savedUrl);
       final saved = await _store.readSession();
       AuthSession? renewed;
-      if (saved != null) renewed = await _api.refresh(saved.refreshToken);
-      if (!mounted) return;
+      if (saved != null) {
+        renewed = await _api.refresh(saved.refreshToken);
+      }
+      if (!mounted) {
+        return;
+      }
+      if (renewed != null) {
+        NotificationCenter.instance
+            .bindSession(api: _api, profile: renewed.profile);
+        ChatSyncController.instance
+            .bindSession(api: _api, profile: renewed.profile);
+      } else {
+        NotificationCenter.instance.clearSession();
+        ChatSyncController.instance.clearSession();
+      }
       setState(() {
         _darkMode = dark;
         _session = renewed;
         _ready = true;
       });
-      if (renewed != null) await _store.saveSession(renewed, _api.baseUrl);
+      if (renewed != null) {
+        await _store.saveSession(renewed, _api.baseUrl);
+      }
       _openPendingLink();
     } catch (_) {
-      if (mounted) setState(() => _ready = true);
+      NotificationCenter.instance.clearSession();
+      ChatSyncController.instance.clearSession();
+      if (mounted) {
+        setState(() => _ready = true);
+      }
     }
   }
 
@@ -113,6 +140,9 @@ class _PawCareAppState extends State<PawCareApp> {
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : _session != null
               ? CustomerShell(
+                  key: ValueKey<String>(
+                    'shell-${_session!.profile['id'] ?? _session!.profile['email'] ?? ''}',
+                  ),
                   api: _api,
                   session: _session!,
                   darkMode: _darkMode,
@@ -126,26 +156,40 @@ class _PawCareAppState extends State<PawCareApp> {
         ? await _api.registerCustomer(
             fullName: form.fullName, email: form.email, password: form.password)
         : await _api.login(email: form.email, password: form.password);
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
+    NotificationCenter.instance
+        .bindSession(api: _api, profile: session.profile);
+    ChatSyncController.instance
+        .bindSession(api: _api, profile: session.profile);
     setState(() => _session = session);
     await _store.saveSession(session, _api.baseUrl);
   }
 
   Future<void> _logout() async {
     final session = _session;
+    NotificationCenter.instance.clearSession();
+    ChatSyncController.instance.clearSession();
+    _api.useToken(null);
+    if (mounted) {
+      setState(() => _session = null);
+    }
     if (session != null) {
       try {
         await _api.logout(session.refreshToken);
       } catch (_) {}
     }
-    if (mounted) setState(() => _session = null);
-    _api.useToken(null);
     await _store.clearSession();
   }
 
   void _profileUpdated(Map<String, dynamic> profile) {
     final current = _session;
-    if (current == null) return;
+    if (current == null) {
+      return;
+    }
+    NotificationCenter.instance.bindSession(api: _api, profile: profile);
+    ChatSyncController.instance.bindSession(api: _api, profile: profile);
     setState(() => _session = AuthSession(
         accessToken: current.accessToken,
         refreshToken: current.refreshToken,

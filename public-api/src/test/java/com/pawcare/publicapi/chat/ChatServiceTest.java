@@ -144,6 +144,24 @@ class ChatServiceTest {
         assertEquals("PROVIDER_APPROVAL_REQUIRED", error.code());
     }
 
+    @Test
+    void markReadCapsAtRequestedMessageAndReturnsAuthoritativeCounts() {
+        JdbcTemplate db = mock(JdbcTemplate.class);
+        Map<String,Object> conversation = Map.of("id", 8L, "status", "OPEN", "customer_profile_id", 11L, "provider_profile_id", 22L);
+        Map<String,Object> provider = Map.of("id", 7L, "status", "APPROVED", "is_active", 1);
+        when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(conversation), List.of(provider));
+        when(db.queryForObject(anyString(), org.mockito.ArgumentMatchers.eq(Long.class), any(Object[].class)))
+                .thenReturn(105L, 105L, 1L, 4L);
+        ChatService service = service(db);
+
+        Map<String,Object> result = service.markRead(CUSTOMER, 8L, 105L);
+
+        assertEquals(true, result.get("success"));
+        assertEquals(105L, result.get("lastReadMessageId"));
+        assertEquals(1L, result.get("unreadCount"));
+        assertEquals(4L, result.get("totalUnreadCount"));
+    }
+
     private ChatService service(JdbcTemplate db) {
         return new ChatService(db, mock(NotificationService.class), mock(AuditService.class), mock(ProviderAccessGuard.class));
     }

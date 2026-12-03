@@ -40,6 +40,7 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedOriginPatterns(allowedOriginPatterns)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("Authorization", "Content-Type", "X-PawCare-Workflow-Token")
+                .exposedHeaders("X-Page", "X-Page-Size", "X-Unread-Count")
                 .allowCredentials(false);
     }
 

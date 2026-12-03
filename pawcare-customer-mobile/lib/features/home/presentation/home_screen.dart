@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/network/api_messages.dart';
 import '../../../core/network/pawcare_api.dart';
+import '../../../core/state/inbox_unread_counts.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/app_formatters.dart';
 import '../../../core/widgets/ui.dart';
 import '../../discovery/presentation/discovery_screen.dart';
 import '../../discovery/presentation/discovery_state.dart';
 import '../../discovery/presentation/provider_detail_screen.dart';
+import '../../notifications/notification_center.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -31,11 +35,33 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _providers = widget.api.list('/providers');
     _loadCareNotes();
+    NotificationCenter.instance.ensureLoaded(
+      widget.api,
+      pageSize: 8,
+      profile: widget.profile,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.api, widget.api) ||
+        '${oldWidget.profile['id']}' != '${widget.profile['id']}') {
+      NotificationCenter.instance.ensureLoaded(
+        widget.api,
+        pageSize: 8,
+        profile: widget.profile,
+      );
+    }
   }
 
   Future<void> _refresh() async {
     setState(() => _providers = widget.api.list('/providers'));
-    await Future.wait([_providers, _loadCareNotes()]);
+    await Future.wait([
+      _providers,
+      _loadCareNotes(),
+      NotificationCenter.instance.refresh(silent: true, pageSize: 8),
+    ]);
   }
 
   Future<void> _loadCareNotes() async {
@@ -195,26 +221,41 @@ class _HomeScreenState extends State<HomeScreen> {
                     onPressed: _openCareNotes,
                   ),
                   const SizedBox(width: 8),
-                  GlassIconButton(
-                    icon: const Icon(Icons.notifications_outlined, size: 22),
-                    tooltip: 'Thông báo',
-                    badge: Container(
-                      width: 9,
-                      height: 9,
-                      decoration: BoxDecoration(
-                        color: AppColors.coral,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: isDark ? AppColors.darkSurface : Colors.white,
-                          width: 1.5,
-                        ),
-                      ),
-                    ),
-                    onPressed: () => showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      backgroundColor: Colors.transparent,
-                      builder: (_) => _Notifications(api: widget.api),
+                  ValueListenableBuilder<int>(
+                    valueListenable: InboxUnreadCounts.notifications,
+                    builder: (_, unread, __) => GlassIconButton(
+                      icon: const Icon(Icons.notifications_outlined, size: 22),
+                      tooltip: 'Thông báo',
+                      badge: unread > 0
+                          ? Container(
+                              width: 9,
+                              height: 9,
+                              decoration: BoxDecoration(
+                                color: AppColors.coral,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: isDark
+                                      ? AppColors.darkSurface
+                                      : Colors.white,
+                                  width: 1.5,
+                                ),
+                              ),
+                            )
+                          : null,
+                      onPressed: () {
+                        final hostNavigator = Navigator.of(context);
+                        final hostMessenger = ScaffoldMessenger.maybeOf(context);
+                        showModalBottomSheet<void>(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => _Notifications(
+                            api: widget.api,
+                            hostNavigator: hostNavigator,
+                            hostMessenger: hostMessenger,
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -983,22 +1024,31 @@ class _CareNotesSheetState extends State<_CareNotesSheet> {
 }
 
 class _Notifications extends StatefulWidget {
-  const _Notifications({required this.api});
+  const _Notifications({
+    required this.api,
+    required this.hostNavigator,
+    this.hostMessenger,
+  });
+
   final PawCareApi api;
+  final NavigatorState hostNavigator;
+  final ScaffoldMessengerState? hostMessenger;
+
   @override
   State<_Notifications> createState() => _NotificationsState();
 }
 
 class _NotificationsState extends State<_Notifications> {
-  late Future<List<Map<String, dynamic>>> notifications;
+  static const int _sheetPreviewLimit = 8;
+
   @override
   void initState() {
     super.initState();
-    notifications = widget.api.list('/notifications');
+    NotificationCenter.instance.ensureLoaded(
+      widget.api,
+      pageSize: _sheetPreviewLimit,
+    );
   }
-
-  void reload() =>
-      setState(() => notifications = widget.api.list('/notifications'));
 
   @override
   Widget build(BuildContext context) {
@@ -1008,27 +1058,40 @@ class _NotificationsState extends State<_Notifications> {
     return LiquidModalSheet(
       title: 'Thông báo',
       subtitle: 'Cập nhật lịch hẹn & dịch vụ chăm sóc',
-      child: FutureBuilder<List<Map<String, dynamic>>>(
-        future: notifications,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
+      child: ValueListenableBuilder<NotificationFeedState>(
+        valueListenable: NotificationCenter.instance.state,
+        builder: (sheetContext, feed, _) {
+          if (!feed.initialized && feed.loading) {
             return const SizedBox(
               height: 200,
               child: Center(child: CircularProgressIndicator()),
             );
           }
-          if (snapshot.hasError) {
+          if (feed.error != null && feed.items.isEmpty) {
             return SizedBox(
               height: 200,
               child: Center(
-                child: Text(
-                  snapshot.error.toString(),
-                  textAlign: TextAlign.center,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      ApiMessages.friendly(feed.error),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 10),
+                    TextButton(
+                      onPressed: () => NotificationCenter.instance.refresh(
+                        silent: false,
+                        pageSize: _sheetPreviewLimit,
+                      ),
+                      child: const Text('Thử lại'),
+                    ),
+                  ],
                 ),
               ),
             );
           }
-          final rows = snapshot.data ?? [];
+          final rows = feed.items.take(_sheetPreviewLimit).toList();
           if (rows.isEmpty) {
             return Container(
               padding: const EdgeInsets.symmetric(vertical: 40),
@@ -1071,22 +1134,27 @@ class _NotificationsState extends State<_Notifications> {
             shrinkWrap: true,
             itemCount: rows.length,
             separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
+            itemBuilder: (itemContext, index) {
               final item = rows[index];
-              final isRead = item['is_read'] == true || item['is_read'] == 1;
+              final isRead = !NotificationCenter.isUnread(item);
               return LiquidGlassCard(
+                key: ValueKey<String>('sheet-notif-${item['id'] ?? index}'),
                 padding: const EdgeInsets.all(14),
                 radius: 18,
                 blur: 10,
-                onTap: () async {
-                  try {
-                    await widget.api.put(
-                      '/notifications/${item['id']}/read',
-                      {},
-                    );
-                    reload();
-                  } catch (_) {}
-                },
+                onTap: () => NotificationCenter.instance.openNotification(
+                  context: itemContext,
+                  api: widget.api,
+                  item: item,
+                  navigator: widget.hostNavigator,
+                  messenger: widget.hostMessenger,
+                  closeSheet: () {
+                    if (sheetContext.mounted &&
+                        Navigator.of(sheetContext).canPop()) {
+                      Navigator.of(sheetContext).pop();
+                    }
+                  },
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1129,7 +1197,9 @@ class _NotificationsState extends State<_Notifications> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            '${item['content'] ?? item['message'] ?? ''}',
+                            AppFormatters.replaceRawStatusInNotification(
+                              '${item['content'] ?? item['message'] ?? ''}',
+                            ),
                             style: TextStyle(
                               fontSize: 12.5,
                               height: 1.35,

@@ -5,6 +5,7 @@ import com.pawcare.publicapi.auth.CurrentUser;
 import com.pawcare.publicapi.chat.dto.ConversationReportRequest;
 import com.pawcare.publicapi.chat.dto.SendChatMessageRequest;
 import com.pawcare.publicapi.chat.dto.UpdateConversationReportRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
@@ -28,13 +29,35 @@ public class ChatController {
     @PostMapping("/providers/{providerId}/conversation")
     public Map<String,Object> createDirect(@CurrentUser CurrentPrincipal principal, @PathVariable long providerId) { return chat.createDirect(principal, providerId); }
     @GetMapping("/conversations")
-    public List<Map<String,Object>> conversations(@CurrentUser CurrentPrincipal principal, @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size) { return chat.list(principal, page, size); }
+    public List<Map<String,Object>> conversations(@CurrentUser CurrentPrincipal principal,
+                                                  @RequestParam(defaultValue="0") int page,
+                                                  @RequestParam(defaultValue="20") int size,
+                                                  HttpServletResponse response) {
+        if (response != null) {
+            response.setHeader("X-Unread-Count", String.valueOf(chat.countUnreadMessages(principal)));
+            response.setHeader("X-Page", String.valueOf(Math.max(page, 0)));
+            response.setHeader("X-Page-Size", String.valueOf(Math.min(Math.max(size, 1), 100)));
+        }
+        return chat.list(principal, page, size);
+    }
+    @GetMapping("/conversations/unread-count")
+    public Map<String,Object> unreadCount(@CurrentUser CurrentPrincipal principal) {
+        return Map.of("unreadCount", chat.countUnreadMessages(principal));
+    }
     @GetMapping("/conversations/{id}/messages")
     public List<Map<String,Object>> messages(@CurrentUser CurrentPrincipal principal, @PathVariable long id, @RequestParam(required=false) Long beforeId, @RequestParam(defaultValue="50") int size) { return chat.messages(principal, id, beforeId, size); }
     @PostMapping("/conversations/{id}/messages")
     public Map<String,Object> send(@CurrentUser CurrentPrincipal principal, @PathVariable long id, @Valid @RequestBody SendChatMessageRequest request) { return chat.send(principal, id, request); }
     @PostMapping("/conversations/{id}/read")
-    public Map<String,Object> read(@CurrentUser CurrentPrincipal principal, @PathVariable long id) { return chat.markRead(principal, id); }
+    public Map<String,Object> read(@CurrentUser CurrentPrincipal principal, @PathVariable long id, @RequestBody(required=false) Map<String,Object> body) {
+        Long lastReadMessageId = null;
+        if (body != null && body.get("lastReadMessageId") != null) {
+            try {
+                lastReadMessageId = Long.parseLong(String.valueOf(body.get("lastReadMessageId")));
+            } catch (NumberFormatException ignored) {}
+        }
+        return chat.markRead(principal, id, lastReadMessageId);
+    }
     @PostMapping("/conversations/{id}/reports")
     public Map<String,Object> report(@CurrentUser CurrentPrincipal principal, @PathVariable long id, @Valid @RequestBody ConversationReportRequest request) { return chat.report(principal, id, request); }
     @GetMapping("/admin/conversations/reports")

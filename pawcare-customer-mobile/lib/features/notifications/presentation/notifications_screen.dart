@@ -5,36 +5,62 @@ import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_formatters.dart';
 import '../../../core/widgets/ui.dart';
-import '../../activity/presentation/activity_screen.dart';
-import '../../activity/presentation/booking_detail_screen.dart';
-import '../../wallet/presentation/wallet_screen.dart';
-import '../../chat/presentation/conversation_screen.dart';
+import '../notification_center.dart';
 
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen(
-      {super.key, required this.api, required this.onChanged});
+  const NotificationsScreen({
+    super.key,
+    required this.api,
+    this.onChanged,
+  });
+
   final PawCareApi api;
-  final VoidCallback onChanged;
+  final VoidCallback? onChanged;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  late Future<List<Map<String, dynamic>>> _items;
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    _reload();
+    _scrollController.addListener(_onScroll);
+    NotificationCenter.instance.ensureLoaded(widget.api, pageSize: 20);
   }
 
-  void _reload() => _items = widget.api.list('/notifications');
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final pos = _scrollController.position;
+    if (pos.maxScrollExtent - pos.pixels <= 160) {
+      NotificationCenter.instance.loadMore(pageSize: 20);
+    }
+  }
 
   Future<void> _refresh() async {
-    setState(_reload);
-    await _items;
-    widget.onChanged();
+    await NotificationCenter.instance.refresh(silent: false, pageSize: 20);
+    if (mounted) {
+      widget.onChanged?.call();
+    }
+  }
+
+  Future<void> _markAllRead() async {
+    await NotificationCenter.instance.markAllRead(
+      api: widget.api,
+      messenger: ScaffoldMessenger.maybeOf(context),
+      onChanged: widget.onChanged,
+    );
   }
 
   @override
@@ -82,24 +108,27 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ],
       ),
       body: LiquidAmbientBackground(
-        child: FutureBuilder<List<Map<String, dynamic>>>(
-          future: _items,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
+        child: ValueListenableBuilder<NotificationFeedState>(
+          valueListenable: NotificationCenter.instance.state,
+          builder: (context, feed, _) {
+            if (!feed.initialized && feed.loading) {
               return const Center(child: CircularProgressIndicator());
             }
-            if (snapshot.hasError) {
+            if (feed.error != null && feed.items.isEmpty) {
               return Center(
                 child: Padding(
                   padding: const EdgeInsets.all(28),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.cloud_off_outlined,
-                          size: 48, color: AppColors.coral),
+                      const Icon(
+                        Icons.cloud_off_outlined,
+                        size: 48,
+                        color: AppColors.coral,
+                      ),
                       const SizedBox(height: 12),
                       Text(
-                        ApiMessages.friendly(snapshot.error),
+                        ApiMessages.friendly(feed.error),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 14,
@@ -117,7 +146,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 ),
               );
             }
-            final items = snapshot.data ?? [];
+            final items = feed.items;
             if (items.isEmpty) {
               return RefreshIndicator(
                 onRefresh: _refresh,
@@ -171,35 +200,42 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             return RefreshIndicator(
               onRefresh: _refresh,
               child: ListView.separated(
+                key: const PageStorageKey<String>('notifications-screen-list'),
+                controller: _scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                itemCount: items.length,
+                itemCount: items.length + (feed.loadingMore ? 1 : 0),
                 separatorBuilder: (_, __) => const SizedBox(height: 10),
                 itemBuilder: (_, index) {
+                  if (index >= items.length) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Center(
+                        child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    );
+                  }
                   final item = items[index];
-                  final unread =
-                      item['is_read'] != true && item['is_read'] != 1;
+                  final unread = NotificationCenter.isUnread(item);
                   return LiquidGlassCard(
+                    key: ValueKey<String>(
+                      'notif-${item['id'] ?? index}',
+                    ),
                     radius: 18,
                     padding: const EdgeInsets.all(14),
                     blur: 12,
-                    onTap: () async {
-                      try {
-                        if (unread) {
-                          await widget.api
-                              .put('/notifications/${item['id']}/read', {});
-                        }
-                        widget.onChanged();
-                        if (context.mounted) await _openReference(item);
-                      } catch (error) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text(ApiMessages.friendly(error))),
-                          );
-                        }
-                      }
-                    },
+                    onTap: () => NotificationCenter.instance.openNotification(
+                      context: context,
+                      api: widget.api,
+                      item: item,
+                      navigator: Navigator.of(context),
+                      messenger: ScaffoldMessenger.maybeOf(context),
+                      onChanged: widget.onChanged,
+                    ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -244,7 +280,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               const SizedBox(height: 3),
                               Text(
                                 AppFormatters.replaceRawStatusInNotification(
-                                    '${item['content'] ?? ''}'),
+                                  '${item['content'] ?? item['message'] ?? ''}',
+                                ),
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   height: 1.35,
@@ -256,7 +293,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               const SizedBox(height: 6),
                               Text(
                                 AppFormatters.relativeTime(
-                                    item['created_at'] ?? item['createdAt']),
+                                  item['created_at'] ?? item['createdAt'],
+                                ),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w500,
@@ -288,41 +326,5 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ),
       ),
     );
-  }
-
-  Future<void> _markAllRead() async {
-    try {
-      await widget.api.put('/notifications/read-all', {});
-      await _refresh();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Đã đánh dấu tất cả là đã đọc.')));
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(ApiMessages.friendly(error))));
-      }
-    }
-  }
-
-  Future<void> _openReference(Map<String, dynamic> item) async {
-    final type = '${item['reference_type'] ?? ''}'.toUpperCase();
-    final id = int.tryParse('${item['reference_id']}');
-    if (type == 'BOOKING' && id != null) {
-      await Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => BookingDetailScreen(api: widget.api, bookingId: id)));
-    } else if (type == 'WALLET' || type == 'PAYMENT' || type == 'TOPUP') {
-      await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => WalletScreen(api: widget.api)));
-    } else if (type == 'DISPUTE' || type == 'COMPLAINT') {
-      await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => ActivityScreen(api: widget.api)));
-    } else if (type == 'CONVERSATION' && id != null) {
-      await Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) =>
-              ConversationScreen(api: widget.api, conversation: {'id': id})));
-    }
-    if (mounted) await _refresh();
   }
 }

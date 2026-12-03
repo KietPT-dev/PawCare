@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -54,6 +55,24 @@ class AuthSession {
   final Map<String, dynamic> profile;
 }
 
+class PawCareApiResponse<T> {
+  const PawCareApiResponse({required this.data, required this.headers});
+  final T data;
+  final Map<String, String> headers;
+
+  int? intHeader(String name) {
+    final raw = headers[name.toLowerCase()]?.trim();
+    if (raw == null || raw.isEmpty) {
+      return null;
+    }
+    return int.tryParse(raw);
+  }
+}
+
+class _ConnectionRecoveryNotifier extends ChangeNotifier {
+  void notifyRecovered() => notifyListeners();
+}
+
 class PawCareApi {
   PawCareApi({String? baseUrl, http.Client? client})
       : baseUrl = (baseUrl ?? AppConfig.apiBaseUrl)
@@ -63,11 +82,20 @@ class PawCareApi {
   String baseUrl;
   final http.Client _client;
   String? _accessToken;
+  bool _hadTransportFailure = false;
+  final _ConnectionRecoveryNotifier _connectionRestored =
+      _ConnectionRecoveryNotifier();
+
+  Listenable get connectionRestored => _connectionRestored;
+  String? get currentAccessToken => _accessToken;
 
   void useToken(String? value) => _accessToken = value;
   void useBaseUrl(String value) =>
       baseUrl = value.trim().replaceFirst(RegExp(r'/+$'), '');
-  void close() => _client.close();
+  void close() {
+    _connectionRestored.dispose();
+    _client.close();
+  }
   String? mediaUrl(Object? value, {Object? version}) =>
       resolveMediaUrl(value, baseUrl, version: version);
 
@@ -175,42 +203,73 @@ class PawCareApi {
       Map<String, dynamic>.from(await get('/wallets/topups/$id') as Map);
 
   Future<List<Map<String, dynamic>>> list(String path) async {
-    final data = await get(path);
-    if (data is List)
-      return data
-          .cast<Map>()
-          .map((row) => Map<String, dynamic>.from(row))
-          .toList();
-    final rows = data is Map ? data['data'] : null;
-    return rows is List
-        ? rows.cast<Map>().map((row) => Map<String, dynamic>.from(row)).toList()
-        : [];
+    final res = await listWithHeaders(path);
+    return res.data;
   }
 
-  Future<dynamic> get(String path, {bool authenticated = true}) =>
-      _request('GET', path, null, authenticated);
-  Future<dynamic> post(String path, Map<String, dynamic> body,
-          {bool authenticated = true}) =>
-      _request('POST', path, body, authenticated);
-  Future<dynamic> put(String path, Map<String, dynamic> body) =>
-      _request('PUT', path, body, true);
-  Future<dynamic> delete(String path) => _request('DELETE', path, null, true);
+  Future<PawCareApiResponse<List<Map<String, dynamic>>>> listWithHeaders(
+      String path) async {
+    final res = await getWithHeaders(path);
+    final data = res.data;
+    if (data is List) {
+      return PawCareApiResponse(
+        data:
+            data.cast<Map>().map((row) => Map<String, dynamic>.from(row)).toList(),
+        headers: res.headers,
+      );
+    }
+    final rows = data is Map ? data['data'] : null;
+    return PawCareApiResponse(
+      data: rows is List
+          ? rows
+              .cast<Map>()
+              .map((row) => Map<String, dynamic>.from(row))
+              .toList()
+          : [],
+      headers: res.headers,
+    );
+  }
 
-  Future<dynamic> _request(String method, String path,
-      Map<String, dynamic>? body, bool authenticated) async {
+  Future<PawCareApiResponse<dynamic>> getWithHeaders(String path,
+          {bool authenticated = true}) =>
+      _requestWithHeaders('GET', path, null, authenticated);
+
+  Future<dynamic> get(String path, {bool authenticated = true}) async =>
+      (await _requestWithHeaders('GET', path, null, authenticated)).data;
+  Future<dynamic> post(String path, Map<String, dynamic> body,
+          {bool authenticated = true}) async =>
+      (await _requestWithHeaders('POST', path, body, authenticated)).data;
+  Future<dynamic> put(String path, Map<String, dynamic> body) async =>
+      (await _requestWithHeaders('PUT', path, body, true)).data;
+  Future<dynamic> delete(String path) async =>
+      (await _requestWithHeaders('DELETE', path, null, true)).data;
+
+  Future<PawCareApiResponse<dynamic>> _requestWithHeaders(String method,
+      String path, Map<String, dynamic>? body, bool authenticated) async {
     if (baseUrl.isEmpty) {
       throw PawCareApiException(
           'Chưa cấu hình PawCare API. Kiểm tra assets/config/api.json.');
     }
     final headers = <String, String>{'Content-Type': 'application/json'};
-    if (authenticated && _accessToken != null)
+    if (authenticated && _accessToken != null) {
       headers['Authorization'] = 'Bearer $_accessToken';
+    }
     final request = http.Request(method, Uri.parse('$baseUrl$path'));
     request.headers.addAll(headers);
-    if (body != null) request.body = jsonEncode(body);
+    if (body != null) {
+      request.body = jsonEncode(body);
+    }
     try {
       final response =
           await _client.send(request).then(http.Response.fromStream);
+      if (_hadTransportFailure) {
+        _hadTransportFailure = false;
+        scheduleMicrotask(_connectionRestored.notifyRecovered);
+      }
+      final normalizedHeaders = <String, String>{
+        for (final entry in response.headers.entries)
+          entry.key.toLowerCase(): entry.value,
+      };
       final decoded = response.body.isEmpty
           ? <String, dynamic>{}
           : jsonDecode(response.body);
@@ -222,10 +281,11 @@ class PawCareApi {
             : 'Không thể xử lý yêu cầu';
         throw PawCareApiException(message.toString(), response.statusCode);
       }
-      return decoded;
+      return PawCareApiResponse(data: decoded, headers: normalizedHeaders);
     } on PawCareApiException {
       rethrow;
     } catch (error, stackTrace) {
+      _hadTransportFailure = true;
       // Preserve a safe user message while retaining the root cause in debug
       // logs. Previously JSON/transport failures were indistinguishable in UI.
       if (kDebugMode) {

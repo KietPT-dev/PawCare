@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../../core/network/api_messages.dart';
 import '../../../core/network/pawcare_api.dart';
+import '../../../core/state/inbox_unread_counts.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
 import '../../auth/password_validation.dart';
 import '../../auth/presentation/forgot_password_screen.dart';
+import '../../notifications/notification_center.dart';
 import '../../notifications/presentation/notifications_screen.dart';
 import '../../chat/presentation/chat_inbox_screen.dart';
 import '../../pets/presentation/pets_screen.dart';
@@ -286,39 +288,51 @@ class ProfileScreen extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Column(
                   children: [
-                    _ProfileMenuTile(
-                      icon: Icons.notifications_none_rounded,
-                      iconColor: const Color(0xFFF59E0B),
-                      iconBg: const Color(0xFFF59E0B).withValues(alpha: .12),
-                      title: 'Thông báo & nhắc lịch',
-                      subtitle: 'Xem toàn bộ lịch sử thông báo',
-                      badge: unreadNotifications > 0
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: AppColors.coral,
-                                borderRadius: BorderRadius.circular(10),
+                    ValueListenableBuilder<int>(
+                      valueListenable: InboxUnreadCounts.notifications,
+                      builder: (_, liveUnread, __) {
+                        final count =
+                            NotificationCenter.instance.state.value.initialized
+                                ? liveUnread
+                                : (liveUnread > 0
+                                    ? liveUnread
+                                    : unreadNotifications);
+                        return _ProfileMenuTile(
+                          icon: Icons.notifications_none_rounded,
+                          iconColor: const Color(0xFFF59E0B),
+                          iconBg:
+                              const Color(0xFFF59E0B).withValues(alpha: .12),
+                          title: 'Thông báo & nhắc lịch',
+                          subtitle: 'Xem toàn bộ lịch sử thông báo',
+                          badge: count > 0
+                              ? Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.coral,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '$count',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => NotificationsScreen(
+                                api: api,
+                                onChanged: onNotificationsChanged,
                               ),
-                              child: Text(
-                                '$unreadNotifications',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            )
-                          : null,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => NotificationsScreen(
-                            api: api,
-                            onChanged: onNotificationsChanged ?? () {},
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                     const _MenuDivider(),
                     _ProfileMenuTile(

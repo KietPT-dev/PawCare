@@ -80,12 +80,28 @@ class MarketplaceControllerTest {
     @Test
     void marksOnlyCurrentUsersUnreadNotificationsAsRead() {
         when(db.update(anyString(), any(Object[].class))).thenReturn(3);
+        when(db.queryForObject(anyString(), org.mockito.ArgumentMatchers.eq(Long.class), any(Object[].class))).thenReturn(0L);
 
         Map<String, Object> result = controller.readAll(customer());
 
         assertEquals(true, result.get("success"));
         assertEquals(3, result.get("updated"));
+        assertEquals(0L, result.get("unreadCount"));
         verify(db).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void paginatedNotificationsExposeAuthoritativeUnreadHeader() {
+        when(db.queryForObject(anyString(), org.mockito.ArgumentMatchers.eq(Long.class), any(Object[].class))).thenReturn(7L);
+        when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("id", 1L, "is_read", 0)));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        List<Map<String, Object>> page = controller.notifications(customer(), 0, 5, response);
+
+        assertEquals(1, page.size());
+        assertEquals("7", response.getHeader("X-Unread-Count"));
+        assertEquals("0", response.getHeader("X-Page"));
+        assertEquals("5", response.getHeader("X-Page-Size"));
     }
 
     @Test
