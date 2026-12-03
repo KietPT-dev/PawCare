@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
 import '../../../core/network/api_messages.dart';
 import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/provider_cover.dart';
 import '../../../core/widgets/ui.dart';
 import '../../chat/presentation/conversation_screen.dart';
 import '../../profile/presentation/address_location_screen.dart';
@@ -30,22 +30,33 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   @override
   void initState() {
     super.initState();
-    _search = TextEditingController(text: widget.state.query);
-    _focus = FocusNode();
+    _search = TextEditingController(text: widget.state.query)
+      ..addListener(_onInputMetaChanged);
+    _focus = FocusNode()..addListener(_onInputMetaChanged);
     _reload();
     widget.state.addListener(_stateChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (widget.state.query.isNotEmpty && mounted) _focus.requestFocus();
+      if (widget.state.query.isNotEmpty && mounted) {
+        _focus.requestFocus();
+      }
     });
   }
 
   @override
   void dispose() {
     widget.state.removeListener(_stateChanged);
+    _search.removeListener(_onInputMetaChanged);
+    _focus.removeListener(_onInputMetaChanged);
     _debounce?.cancel();
     _search.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _onInputMetaChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _stateChanged() {
@@ -55,7 +66,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         selection: TextSelection.collapsed(offset: widget.state.query.length),
       );
     }
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _reload() {
@@ -71,7 +84,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       widget.api.list('/services'),
       widget.api.list('/reviews'),
     ]);
-    if (token != _request) throw StateError('stale discovery response');
+    if (token != _request) {
+      throw StateError('stale discovery response');
+    }
     return _DiscoveryData(values[0], values[1], values[2]);
   }
 
@@ -85,8 +100,16 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   void _changedQuery(String value) {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 350), () {
-      if (mounted) widget.state.setQuery(value);
+      if (mounted) {
+        widget.state.setQuery(value);
+      }
     });
+  }
+
+  void _clearSearch() {
+    _debounce?.cancel();
+    _search.clear();
+    widget.state.setQuery('');
   }
 
   Future<void> _chooseFilter(DiscoveryFilter value) async {
@@ -95,13 +118,19 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         final raw = await widget.api.get('/auth/me');
         final profile = Map<String, dynamic>.from(raw as Map);
         if ('${profile['geocodeStatus']}' != 'RESOLVED') {
-          if (mounted) _addressCta(profile);
+          if (mounted) {
+            _addressCta(profile);
+          }
           return;
         }
         widget.state.setFilter(value);
-        if (mounted) setState(_reload);
-      } catch (error) {
-        if (mounted) _addressCta({});
+        if (mounted) {
+          setState(_reload);
+        }
+      } catch (_) {
+        if (mounted) {
+          _addressCta({});
+        }
       }
       return;
     }
@@ -115,7 +144,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       return;
     }
     widget.state.setFilter(value);
-    if (mounted) setState(_reload);
+    if (mounted) {
+      setState(_reload);
+    }
   }
 
   void _addressCta(Map<String, dynamic> profile) {
@@ -145,6 +176,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasSearchText =
+        _search.text.isNotEmpty || widget.state.query.isNotEmpty;
     final labels = <DiscoveryFilter, String>{
       DiscoveryFilter.all: 'Tất cả',
       DiscoveryFilter.nearby: 'Gần tôi',
@@ -174,35 +208,69 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 14),
-                    LiquidGlassCard(
-                      radius: 20,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 2,
+                    // Single unified search surface: one background, one border, one radius.
+                    AnimatedContainer(
+                      key: const ValueKey('discovery-search-box'),
+                      duration: const Duration(milliseconds: 160),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? AppColors.darkSurface.withValues(alpha: 0.92)
+                            : Colors.white.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: _focus.hasFocus
+                              ? AppColors.teal
+                              : (isDark
+                                  ? const Color(0xFF334155)
+                                  : const Color(0xFFD5E2EA)),
+                          width: _focus.hasFocus ? 1.5 : 1.1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: (isDark
+                                    ? Colors.black
+                                    : const Color(0xFF163832))
+                                .withValues(alpha: isDark ? 0.22 : 0.05),
+                            blurRadius: 16,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                       ),
                       child: TextField(
                         key: const ValueKey('discovery-search'),
                         controller: _search,
                         focusNode: _focus,
                         onChanged: _changedQuery,
+                        textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
                           hintText: 'Tìm dịch vụ, đối tác, khu vực...',
+                          filled: false,
+                          fillColor: Colors.transparent,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 13,
+                          ),
                           prefixIcon: const Icon(
                             Icons.search_rounded,
                             color: AppColors.teal,
+                            size: 22,
                           ),
-                          suffixIcon: widget.state.query.isEmpty
+                          suffixIcon: !hasSearchText
                               ? null
                               : IconButton(
-                                  icon: const Icon(Icons.close_rounded),
-                                  onPressed: () {
-                                    _search.clear();
-                                    widget.state.setQuery('');
-                                  },
+                                  tooltip: 'Xóa tìm kiếm',
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 20,
+                                  ),
+                                  onPressed: _clearSearch,
                                 ),
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
+                          errorBorder: InputBorder.none,
+                          focusedErrorBorder: InputBorder.none,
                         ),
                       ),
                     ),
@@ -223,8 +291,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                             selected: widget.state.filter == entry.key,
                             onSelected: (_) => _chooseFilter(entry.key),
                             avatar: entry.key == DiscoveryFilter.nearby
-                                ? const Icon(
-                                    Icons.location_off_outlined,
+                                ? Icon(
+                                    widget.state.filter ==
+                                            DiscoveryFilter.nearby
+                                        ? Icons.near_me_rounded
+                                        : Icons.location_on_outlined,
                                     size: 16,
                                   )
                                 : null,
@@ -259,13 +330,15 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                 child: FutureBuilder<_DiscoveryData>(
                   future: _data,
                   builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done)
+                    if (snapshot.connectionState != ConnectionState.done) {
                       return const Center(child: CircularProgressIndicator());
-                    if (snapshot.hasError)
+                    }
+                    if (snapshot.hasError) {
                       return _StateMessage(
                         text: ApiMessages.friendly(snapshot.error),
                         action: _refresh,
                       );
+                    }
                     final providers = _filtered(snapshot.data!);
                     return RefreshIndicator(
                       onRefresh: _refresh,
@@ -287,11 +360,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                                 20,
                                 10,
                                 20,
-                                110,
+                                116,
                               ),
                               itemCount: providers.length,
                               separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: 14),
                               itemBuilder: (_, index) => _ProviderCard(
                                 provider: providers[index],
                                 api: widget.api,
@@ -312,11 +385,18 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
 
   String _activeText() {
     final parts = <String>[];
-    if (widget.state.query.isNotEmpty) parts.add('“${widget.state.query}”');
-    if (widget.state.category != null) parts.add(widget.state.category!);
-    if (widget.state.filter == DiscoveryFilter.topRated)
+    if (widget.state.query.isNotEmpty) {
+      parts.add('“${widget.state.query}”');
+    }
+    if (widget.state.category != null) {
+      parts.add(widget.state.category!);
+    }
+    if (widget.state.filter == DiscoveryFilter.topRated) {
       parts.add('Đánh giá cao');
-    if (widget.state.filter == DiscoveryFilter.newest) parts.add('Mới');
+    }
+    if (widget.state.filter == DiscoveryFilter.newest) {
+      parts.add('Mới');
+    }
     return 'Đang áp dụng: ${parts.join(' · ')}';
   }
 
@@ -338,7 +418,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                     .contains(category),
               ));
     }).toList();
-    if (widget.state.filter == DiscoveryFilter.topRated)
+    if (widget.state.filter == DiscoveryFilter.topRated) {
       rows.sort(
         (a, b) =>
             (ProviderRating.fromMap(b, reviews: data.reviews).average ?? -1)
@@ -346,6 +426,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           ProviderRating.fromMap(a, reviews: data.reviews).average ?? -1,
         ),
       );
+    }
     return rows;
   }
 }
@@ -366,130 +447,276 @@ class _ProviderCard extends StatelessWidget {
   final PawCareApi api;
   final List<Map<String, dynamic>> reviews;
   final List<Map<String, dynamic>> services;
+
+  void _openDetail(BuildContext context, Map<String, dynamic> detail) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ProviderDetailScreen(
+          api: api,
+          provider: detail.map((k, v) => MapEntry(k, '${v ?? ''}')),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final rating = ProviderRating.fromMap(provider, reviews: reviews);
-    final detail = {
+    final detail = <String, dynamic>{
       ...provider,
       'averageRating': rating.average ?? '',
       'reviewCount': rating.count ?? 0,
     };
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final tags = services
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final providerId = int.tryParse('${provider['id']}') ?? 0;
+
+    final allTags = services
         .where((item) =>
             '${item['provider_id'] ?? item['providerId']}' ==
             '${provider['id']}')
-        .map((item) => '${item['category_name'] ?? item['name'] ?? ''}')
+        .map((item) => '${item['category_name'] ?? item['name'] ?? ''}'.trim())
         .where((item) => item.isNotEmpty)
         .toSet()
-        .take(2)
         .toList();
-    final cover = api.mediaUrl(
-      provider['cover_image_url'] ?? provider['coverImageUrl'],
-      version: provider['updated_at'] ?? provider['updatedAt'],
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: Stack(
+    final visibleTags = allTags.take(3).toList();
+    final extraTagCount = allTags.length - visibleTags.length;
+
+    final cover = resolveProviderCoverUrl(api, provider);
+    final coverAlignment = resolveProviderCoverAlignment(provider);
+    final rawDistance = provider['distance_km'] ?? provider['distanceKm'];
+    final distanceKm = rawDistance is num
+        ? rawDistance.toDouble()
+        : double.tryParse('${rawDistance ?? ''}');
+
+    final areaText =
+        '${provider['service_area'] ?? provider['address'] ?? ''}'.trim();
+    final displayArea =
+        areaText.isEmpty ? 'Đang cập nhật khu vực' : areaText;
+
+    return LiquidGlassCard(
+      radius: 22,
+      padding: EdgeInsets.zero,
+      tintColor: isDark
+          ? AppColors.darkSurface.withValues(alpha: 0.88)
+          : Colors.white.withValues(alpha: 0.94),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Positioned.fill(
-            child: cover == null
-                ? DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(colors: [
-                        AppColors.teal.withValues(alpha: isDark ? .25 : .12),
-                        AppColors.cyan.withValues(alpha: isDark ? .14 : .06)
-                      ]),
-                    ),
-                  )
-                : ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
-                    child: Image.network(cover,
-                        fit: BoxFit.cover,
-                        loadingBuilder: (_, child, progress) =>
-                            progress == null ? child : const SizedBox.shrink(),
-                        errorBuilder: (_, __, ___) => DecoratedBox(
-                                decoration: BoxDecoration(
-                                    gradient: LinearGradient(colors: [
-                              AppColors.teal.withValues(alpha: .25),
-                              AppColors.cyan.withValues(alpha: .12)
-                            ])))),
-                  ),
-          ),
-          if (cover != null)
-            Positioned.fill(
-                child: ColoredBox(
-                    color: Colors.black.withValues(alpha: isDark ? .32 : .18))),
-          LiquidGlassCard(
-            radius: 20,
-            padding: const EdgeInsets.all(16),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => ProviderDetailScreen(
-                  api: api,
-                  provider: detail.map((k, v) => MapEntry(k, '$v')),
-                ),
-              ),
-            ),
-            child: Row(
+          // Primary card tap target: opens ProviderDetailScreen.
+          InkWell(
+            key: ValueKey('open-provider-${provider['id']}'),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+            onTap: () => _openDetail(context, detail),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                      color: AppColors.teal.withValues(alpha: .14),
-                      borderRadius: BorderRadius.circular(16)),
-                  child: const Icon(Icons.storefront_rounded,
-                      color: AppColors.teal, size: 26),
+                SizedBox(
+                  height: 142,
+                  width: double.infinity,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ProviderCoverBanner(
+                        url: cover,
+                        height: 142,
+                        alignment: coverAlignment,
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(21),
+                        ),
+                      ),
+                      if (distanceKm != null)
+                        Positioned(
+                          top: 10,
+                          left: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xBA0F172A),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.near_me_rounded,
+                                  size: 12,
+                                  color: Colors.white,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '${distanceKm.toStringAsFixed(1)} km',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 13, 16, 12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(children: [
-                        Expanded(
-                            child: Text('${provider['name']}',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 16))),
-                        _RatingBadge(label: rating.label)
-                      ]),
-                      const SizedBox(height: 4),
                       Text(
-                        '${provider['service_area'] ?? provider['address'] ?? 'Đang cập nhật khu vực'}',
-                        maxLines: 1,
+                        '${provider['name'] ?? 'Đối tác PawCare'}',
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16.5,
+                          height: 1.25,
+                          letterSpacing: -0.2,
+                          color: onSurface,
+                        ),
                       ),
                       const SizedBox(height: 6),
-                      if (tags.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                            spacing: 6,
-                            children: tags
-                                .map((tag) => _ServiceTag(label: tag))
-                                .toList())
-                      ],
-                      const SizedBox(height: 4),
-                      TextButton.icon(
-                        onPressed: () => openDirectConversation(context, api,
-                            int.tryParse('${provider['id']}') ?? 0),
-                        icon: const Icon(Icons.chat_bubble_outline_rounded,
-                            size: 16),
-                        label: const Text('Nhắn tin'),
-                        style: TextButton.styleFrom(
-                            foregroundColor: AppColors.teal,
-                            minimumSize: const Size(0, 30),
-                            padding: const EdgeInsets.symmetric(horizontal: 4)),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.location_on_outlined,
+                            size: 15,
+                            color: isDark
+                                ? const Color(0xFF9CBAC3)
+                                : const Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              displayArea,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isDark
+                                    ? const Color(0xFFCBD5E1)
+                                    : const Color(0xFF475569),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 9),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _RatingBadge(rating: rating),
+                          ...visibleTags.map((tag) => _ServiceTag(label: tag)),
+                          if (extraTagCount > 0)
+                            _ServiceTag(
+                              label: '+$extraTagCount dịch vụ',
+                              muted: true,
+                            ),
+                          if (visibleTags.isEmpty)
+                            const _ServiceTag(
+                              label: 'Đang cập nhật dịch vụ',
+                              muted: true,
+                            ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 6),
-                Icon(Icons.chevron_right_rounded,
-                    color: isDark
-                        ? const Color(0xFF9CBAC3)
-                        : const Color(0xFF6B8791)),
+              ],
+            ),
+          ),
+          Divider(
+            height: 1,
+            thickness: 1,
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE6EEF4),
+          ),
+          // Separated bottom bar: left opens detail, right opens direct chat.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _openDetail(context, detail),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'Xem chi tiết',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFF9CBAC3)
+                                    : const Color(0xFF475569),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 15,
+                            color: isDark
+                                ? const Color(0xFF9CBAC3)
+                                : const Color(0xFF64748B),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  key: ValueKey('chat-provider-${provider['id']}'),
+                  onPressed: () =>
+                      openDirectConversation(context, api, providerId),
+                  icon: const Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    size: 16,
+                  ),
+                  label: const Text('Nhắn tin'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.teal,
+                    backgroundColor: AppColors.teal.withValues(
+                      alpha: isDark ? 0.16 : 0.08,
+                    ),
+                    side: BorderSide(
+                      color: AppColors.teal.withValues(
+                        alpha: isDark ? 0.42 : 0.28,
+                      ),
+                    ),
+                    minimumSize: const Size(104, 38),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    textStyle: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -500,38 +727,91 @@ class _ProviderCard extends StatelessWidget {
 }
 
 class _RatingBadge extends StatelessWidget {
-  const _RatingBadge({required this.label});
-  final String label;
+  const _RatingBadge({required this.rating});
+  final ProviderRating rating;
+
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasRating = rating.average != null && (rating.count ?? 0) > 0;
+    if (!hasRating) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-            color: const Color(0xFFF4B740).withValues(alpha: .14),
-            borderRadius: BorderRadius.circular(9)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.star_rounded, color: Color(0xFFF4B740), size: 14),
-          const SizedBox(width: 3),
-          Text(label,
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800))
-        ]),
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+          ),
+        ),
+        child: Text(
+          rating.label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+          ),
+        ),
       );
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF59E0B).withValues(alpha: isDark ? 0.2 : 0.14),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 14),
+          const SizedBox(width: 3),
+          Text(
+            rating.label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ServiceTag extends StatelessWidget {
-  const _ServiceTag({required this.label});
+  const _ServiceTag({required this.label, this.muted = false});
   final String label;
+  final bool muted;
+
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 168),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-            color: AppColors.teal.withValues(alpha: .12),
-            borderRadius: BorderRadius.circular(8)),
-        child: Text(label,
-            style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: AppColors.teal)),
-      );
+          color: muted
+              ? (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9))
+              : AppColors.teal.withValues(alpha: isDark ? 0.2 : 0.11),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: muted
+                ? (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B))
+                : AppColors.teal,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _StateMessage extends StatelessWidget {

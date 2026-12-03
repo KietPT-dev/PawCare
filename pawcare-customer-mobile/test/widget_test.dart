@@ -5,19 +5,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:pawcare_customer_mobile/app/customer_shell.dart';
 import 'package:pawcare_customer_mobile/app/pawcare_app.dart';
 import 'package:pawcare_customer_mobile/core/network/pawcare_api.dart';
 import 'package:pawcare_customer_mobile/core/storage/session_store.dart';
 import 'package:pawcare_customer_mobile/core/theme/app_theme.dart';
+import 'package:pawcare_customer_mobile/core/widgets/provider_cover.dart';
+import 'package:pawcare_customer_mobile/core/widgets/ui.dart';
 import 'package:pawcare_customer_mobile/features/auth/presentation/auth_screen.dart';
 import 'package:pawcare_customer_mobile/features/booking/presentation/booking_screen.dart';
 import 'package:pawcare_customer_mobile/features/activity/presentation/activity_screen.dart';
 import 'package:pawcare_customer_mobile/features/activity/presentation/booking_detail_screen.dart';
+import 'package:pawcare_customer_mobile/features/chat/presentation/conversation_screen.dart';
 import 'package:pawcare_customer_mobile/features/home/presentation/home_screen.dart';
 import 'package:pawcare_customer_mobile/features/profile/presentation/profile_screen.dart';
 import 'package:pawcare_customer_mobile/features/notifications/presentation/notifications_screen.dart';
 import 'package:pawcare_customer_mobile/features/discovery/presentation/discovery_screen.dart';
 import 'package:pawcare_customer_mobile/features/discovery/presentation/discovery_state.dart';
+import 'package:pawcare_customer_mobile/features/discovery/presentation/provider_detail_screen.dart';
 import 'package:pawcare_customer_mobile/features/profile/presentation/address_location_screen.dart';
 import 'package:pawcare_customer_mobile/features/auth/auth_deep_link.dart';
 import 'package:pawcare_customer_mobile/features/auth/password_validation.dart';
@@ -518,6 +523,310 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(confirmed, isTrue);
+  });
+
+  testWidgets(
+      'Home renders ProviderCoverBanner for suggested shops and hides zero bell badge',
+      (tester) async {
+    final api = PawCareApi(
+      baseUrl: 'http://pawcare.test/api/v1',
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/providers')) {
+          return _jsonResponse([
+            {
+              'id': 1,
+              'name': 'Happy Paws Quận 1',
+              'service_area': 'Quận 1',
+              'cover_image_url': '/api/v1/media/provider-covers/happy.webp',
+              'average_rating': 4.9,
+              'review_count': 18,
+            },
+            {
+              'id': 2,
+              'name': 'Shop Chưa Ảnh',
+              'service_area': 'Thủ Đức',
+              'cover_image_url': null,
+            },
+          ]);
+        }
+        return _jsonResponse([]);
+      }),
+    );
+    addTearDown(api.close);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: Scaffold(
+        body: HomeScreen(
+          profile: const {'fullName': 'Nguyễn Hải An'},
+          api: api,
+          unreadNotifications: 0,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // No badge rendered when unreadNotifications == 0.
+    expect(find.byType(CountBadge), findsNothing);
+    expect(find.byType(ProviderCoverBanner), findsWidgets);
+
+    // Re-pump with 125 unread notifications -> capped at 99+.
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: Scaffold(
+        body: HomeScreen(
+          profile: const {'fullName': 'Nguyễn Hải An'},
+          api: api,
+          unreadNotifications: 125,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('99+'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Discovery search uses a single non-filled surface and separates chat vs detail taps',
+      (tester) async {
+    var openedConversation = false;
+    final state = DiscoveryState();
+    addTearDown(state.dispose);
+    final api = PawCareApi(
+      baseUrl: 'http://pawcare.test/api/v1',
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/providers')) {
+          return _jsonResponse([
+            {
+              'id': 1,
+              'name':
+                  'Happy Paws Spa & Pet Boutique Tên Rất Dài Kiểm Tra Tràn Dòng Quận 1',
+              'service_area': 'Quận 1 · TP.HCM',
+              'cover_image_url': '/api/v1/media/provider-covers/happy.webp',
+              'average_rating': 0,
+              'review_count': 0,
+            },
+          ]);
+        }
+        if (request.url.path.endsWith('/services')) {
+          return _jsonResponse([
+            {'id': 1, 'provider_id': 1, 'category_name': 'Tắm & Spa'},
+            {'id': 2, 'provider_id': 1, 'category_name': 'Cắt tỉa lông'},
+            {'id': 3, 'provider_id': 1, 'category_name': 'Khách sạn'},
+            {'id': 4, 'provider_id': 1, 'category_name': 'Khám thú y'},
+          ]);
+        }
+        if (request.url.path.endsWith('/reviews')) {
+          return _jsonResponse([]);
+        }
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/providers/1/conversation')) {
+          openedConversation = true;
+          return _jsonResponse({'id': 42, 'provider_name': 'Happy Paws'});
+        }
+        if (request.url.path.contains('/messages')) {
+          return _jsonResponse([]);
+        }
+        return _jsonResponse([]);
+      }),
+    );
+    addTearDown(api.close);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: DiscoveryScreen(api: api, state: state),
+    ));
+    await tester.pumpAndSettle();
+
+    // Search input must disable inner fill so there is no stacked double-box.
+    final searchField = tester
+        .widget<TextField>(find.byKey(const ValueKey('discovery-search')));
+    expect(searchField.decoration?.filled, isFalse);
+    expect(find.byKey(const ValueKey('discovery-search-box')), findsOneWidget);
+
+    // Extra service count and unrated badge render cleanly.
+    expect(find.text('Chưa có đánh giá'), findsOneWidget);
+    expect(find.text('+1 dịch vụ'), findsOneWidget);
+
+    // Tapping "Nhắn tin" opens ConversationScreen, NOT ProviderDetailScreen.
+    await tester.tap(find.byKey(const ValueKey('chat-provider-1')));
+    await tester.pumpAndSettle();
+    expect(openedConversation, isTrue);
+    expect(find.byType(ConversationScreen), findsOneWidget);
+    expect(find.byType(ProviderDetailScreen), findsNothing);
+
+    // Pop back and tap card body -> opens ProviderDetailScreen.
+    Navigator.of(tester.element(find.byType(ConversationScreen))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('open-provider-1')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProviderDetailScreen), findsOneWidget);
+  });
+
+  testWidgets(
+      'NotificationItemCard distinguishes unread vs read with non-color cues',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(dark: true),
+      home: const Scaffold(
+        body: Column(
+          children: [
+            NotificationItemCard(
+              title: 'Lịch hẹn mới',
+              body: 'Shop đã xác nhận lịch hẹn',
+              unread: true,
+            ),
+            NotificationItemCard(
+              title: 'Lịch hẹn cũ',
+              body: 'Đã hoàn tất dịch vụ',
+              unread: false,
+            ),
+          ],
+        ),
+      ),
+    ));
+
+    expect(find.text('Mới'), findsOneWidget);
+    expect(find.byIcon(Icons.notifications_active_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
+
+    final unreadTitle = tester.widget<Text>(find.text('Lịch hẹn mới'));
+    final readTitle = tester.widget<Text>(find.text('Lịch hẹn cũ'));
+    expect(unreadTitle.style?.fontWeight, FontWeight.w800);
+    expect(readTitle.style?.fontWeight, FontWeight.w600);
+  });
+
+  testWidgets(
+      'CustomerBottomNavBar fits 5 tabs cleanly on narrow 320px screen with bottom safe area',
+      (tester) async {
+    tester.view.physicalSize = const Size(640, 1360);
+    tester.view.devicePixelRatio = 2.0;
+    tester.view.padding = const FakeViewPadding(top: 48, bottom: 68);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPadding();
+    });
+
+    var selected = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(dark: false),
+      home: StatefulBuilder(
+        builder: (context, setState) => Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: CustomerBottomNavBar(
+              currentIndex: selected,
+              unreadMessages: 120,
+              onSelect: (next) => setState(() => selected = next),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    for (var i = 0; i < 5; i++) {
+      final tabFinder = find.byKey(ValueKey('nav-tab-$i'));
+      expect(tabFinder, findsOneWidget);
+      expect(tester.getSize(tabFinder).height, greaterThanOrEqualTo(48));
+    }
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('nav-chat-badge')),
+        matching: find.text('99+'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('nav-tab-3')));
+    await tester.pumpAndSettle();
+    expect(selected, 3);
+  });
+
+  testWidgets(
+      'CustomerShell coordinates 5 tabs, independent badges, scroll preservation, and Back to Home',
+      (tester) async {
+    final api = PawCareApi(
+      baseUrl: 'http://pawcare.test/api/v1',
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/providers')) {
+          return _jsonResponse(List.generate(
+            12,
+            (i) => {
+              'id': i + 1,
+              'name': 'Cơ sở thú cưng số ${i + 1}',
+              'service_area': 'Quận ${(i % 5) + 1}',
+            },
+          ));
+        }
+        return _jsonResponse([]);
+      }),
+    );
+    addTearDown(api.close);
+
+    const session = AuthSession(
+      accessToken: 'tok',
+      refreshToken: 'ref',
+      profile: {'fullName': 'Nguyễn Hải An', 'email': 'an@pawcare.vn'},
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(dark: false),
+      home: CustomerShell(
+        api: api,
+        session: session,
+        darkMode: false,
+        bellCount: 4,
+        unreadMessages: 120,
+        onThemeChanged: (_) {},
+        onProfileUpdated: (_) {},
+        onLogout: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Bell badge shows 4 while Chat tab badge independently shows 99+.
+    expect(find.text('4'), findsWidgets);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('nav-chat-badge')),
+        matching: find.text('99+'),
+      ),
+      findsOneWidget,
+    );
+
+    // Switch to Khám phá, scroll down, switch to Tin nhắn, switch back -> scroll preserved!
+    await tester.tap(find.byKey(const ValueKey('nav-tab-1')));
+    await tester.pumpAndSettle();
+    final discoveryScrollable = find.descendant(
+      of: find.byType(DiscoveryScreen),
+      matching: find.byType(Scrollable).last,
+    );
+    await tester.drag(discoveryScrollable, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    final scrolledPixels =
+        tester.state<ScrollableState>(discoveryScrollable).position.pixels;
+    expect(scrolledPixels, greaterThan(100));
+
+    await tester.tap(find.byKey(const ValueKey('nav-tab-3')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-tab-1')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.state<ScrollableState>(discoveryScrollable).position.pixels,
+      closeTo(scrolledPixels, 0.5),
+    );
+
+    // System Back on non-Home tab returns to Trang chủ (tab 0).
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CustomerBottomNavBar>(find.byType(CustomerBottomNavBar))
+          .currentIndex,
+      0,
+    );
   });
 }
 

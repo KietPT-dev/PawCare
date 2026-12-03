@@ -27,6 +27,7 @@ class ProfileScreen extends StatelessWidget {
     required this.onLogout,
     this.unreadNotifications = 0,
     this.onNotificationsChanged,
+    this.onOpenMessages,
   });
 
   final Map<String, dynamic> profile;
@@ -37,6 +38,7 @@ class ProfileScreen extends StatelessWidget {
   final VoidCallback onLogout;
   final int unreadNotifications;
   final VoidCallback? onNotificationsChanged;
+  final VoidCallback? onOpenMessages;
 
   String get _name {
     final value =
@@ -67,7 +69,7 @@ class ProfileScreen extends StatelessWidget {
       body: LiquidAmbientBackground(
         child: SafeArea(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 116),
             children: [
               // ── Header Profile Card ──
               LiquidGlassCard(
@@ -202,11 +204,13 @@ class ProfileScreen extends StatelessWidget {
                       iconBg: AppColors.teal.withValues(alpha: .12),
                       title: 'Tin nhắn với cơ sở',
                       subtitle: 'Trao đổi trực tiếp theo từng lịch hẹn',
-                      onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ChatInboxScreen(api: api),
-                          )),
+                      onTap: onOpenMessages ??
+                          () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => ChatInboxScreen(api: api),
+                                ),
+                              ),
                     ),
                     const _MenuDivider(),
                     _ProfileMenuTile(
@@ -304,30 +308,13 @@ class ProfileScreen extends StatelessWidget {
                               const Color(0xFFF59E0B).withValues(alpha: .12),
                           title: 'Thông báo & nhắc lịch',
                           subtitle: 'Xem toàn bộ lịch sử thông báo',
-                          badge: count > 0
-                              ? Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.coral,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    '$count',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                )
-                              : null,
+                          badge: count > 0 ? CountBadge(count: count) : null,
                           onTap: () => Navigator.push(
                             context,
                             MaterialPageRoute(
                               builder: (_) => NotificationsScreen(
                                 api: api,
-                                onChanged: onNotificationsChanged,
+                                onChanged: onNotificationsChanged ?? () {},
                               ),
                             ),
                           ),

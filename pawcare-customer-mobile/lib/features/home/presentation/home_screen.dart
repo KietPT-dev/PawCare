@@ -5,6 +5,7 @@ import '../../../core/network/pawcare_api.dart';
 import '../../../core/state/inbox_unread_counts.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_formatters.dart';
+import '../../../core/widgets/provider_cover.dart';
 import '../../../core/widgets/ui.dart';
 import '../../discovery/presentation/discovery_screen.dart';
 import '../../discovery/presentation/discovery_state.dart';
@@ -17,10 +18,16 @@ class HomeScreen extends StatefulWidget {
     required this.profile,
     required this.api,
     this.onExplore,
+    this.unreadNotifications,
+    this.onNotificationsChanged,
+    this.onOpenNotifications,
   });
   final Map<String, dynamic> profile;
   final PawCareApi api;
   final void Function({String? query, String? category})? onExplore;
+  final int? unreadNotifications;
+  final VoidCallback? onNotificationsChanged;
+  final VoidCallback? onOpenNotifications;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -223,40 +230,36 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 8),
                   ValueListenableBuilder<int>(
                     valueListenable: InboxUnreadCounts.notifications,
-                    builder: (_, unread, __) => GlassIconButton(
-                      icon: const Icon(Icons.notifications_outlined, size: 22),
-                      tooltip: 'Thông báo',
-                      badge: unread > 0
-                          ? Container(
-                              width: 9,
-                              height: 9,
-                              decoration: BoxDecoration(
-                                color: AppColors.coral,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: isDark
-                                      ? AppColors.darkSurface
-                                      : Colors.white,
-                                  width: 1.5,
-                                ),
-                              ),
-                            )
-                          : null,
-                      onPressed: () {
-                        final hostNavigator = Navigator.of(context);
-                        final hostMessenger = ScaffoldMessenger.maybeOf(context);
-                        showModalBottomSheet<void>(
-                          context: context,
-                          isScrollControlled: true,
-                          backgroundColor: Colors.transparent,
-                          builder: (_) => _Notifications(
-                            api: widget.api,
-                            hostNavigator: hostNavigator,
-                            hostMessenger: hostMessenger,
-                          ),
-                        );
-                      },
-                    ),
+                    builder: (_, liveUnread, __) {
+                      final unread = widget.unreadNotifications ?? liveUnread;
+                      return GlassIconButton(
+                        key: const ValueKey('home-notification-bell'),
+                        icon: Icon(
+                            unread > 0
+                                ? Icons.notifications_active_outlined
+                                : Icons.notifications_outlined,
+                            size: 22),
+                        tooltip: 'Thông báo',
+                        badge: unread > 0
+                            ? CountBadge(count: unread, compact: true)
+                            : null,
+                        onPressed: () {
+                          final hostNavigator = Navigator.of(context);
+                          final hostMessenger =
+                              ScaffoldMessenger.maybeOf(context);
+                          showModalBottomSheet<void>(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (_) => _Notifications(
+                              api: widget.api,
+                              hostNavigator: hostNavigator,
+                              hostMessenger: hostMessenger,
+                            ),
+                          );
+                        },
+                      );
+                    },
                   ),
                 ],
               ),
@@ -530,16 +533,41 @@ class _HomeScreenState extends State<HomeScreen> {
                     );
                   }
                   return SizedBox(
-                    height: 224,
+                    height: 238,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: providers.length,
                       separatorBuilder: (_, __) => const SizedBox(width: 12),
                       itemBuilder: (context, index) {
                         final provider = providers[index];
+                        final coverUrl =
+                            resolveProviderCoverUrl(widget.api, provider);
+                        final coverAlignment =
+                            resolveProviderCoverAlignment(provider);
+                        final rating = ProviderRating.fromMap(provider);
+                        final rawAvg = provider['average_rating'] ??
+                            provider['averageRating'];
+                        final parsedAvg = rawAvg is num
+                            ? rawAvg.toDouble()
+                            : double.tryParse('${rawAvg ?? ''}');
+                        final hasRating =
+                            (rating.average != null && rating.average! > 0) &&
+                                ((rating.count ?? 0) > 0 || parsedAvg != null);
+                        final ratingText = hasRating
+                            ? ((rating.count ?? 0) > 0
+                                ? '${rating.average!.toStringAsFixed(1)} (${rating.count})'
+                                : rating.average!.toStringAsFixed(1))
+                            : 'Mới';
+                        final typeLabel =
+                            '${provider['provider_type'] ?? ''}' == 'INDIVIDUAL'
+                                ? 'Chăm sóc cá nhân'
+                                : 'Cơ sở đối tác';
+
                         return SizedBox(
-                          width: 280,
-                          child: InfoCard(
+                          width: 266,
+                          child: LiquidGlassCard(
+                            radius: 22,
+                            padding: EdgeInsets.zero,
                             onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(
@@ -555,94 +583,128 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 24,
-                                      backgroundColor:
-                                          AppColors.teal.withValues(
-                                        alpha: .14,
-                                      ),
-                                      child: const Icon(
-                                        Icons.storefront_rounded,
-                                        color: AppColors.teal,
-                                        size: 24,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF4B740)
-                                            .withValues(alpha: .14),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.star_rounded,
-                                            color: Color(0xFFF4B740),
-                                            size: 16,
-                                          ),
-                                          const SizedBox(width: 3),
-                                          Text(
-                                            '${provider['average_rating'] ?? 'Mới'}',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const Spacer(),
-                                Text(
-                                  '${provider['name'] ?? 'Đối tác PawCare'}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Row(
-                                  children: [
-                                    Icon(
-                                      Icons.location_on_outlined,
-                                      size: 14,
-                                      color: isDark
-                                          ? const Color(0xFF9CBAC3)
-                                          : const Color(0xFF6B8791),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Expanded(
-                                      child: Text(
-                                        '${provider['service_area'] ?? provider['address'] ?? 'Đang cập nhật khu vực'}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: isDark
-                                              ? const Color(0xFF9CBAC3)
-                                              : const Color(0xFF6B8791),
+                                SizedBox(
+                                  height: 120,
+                                  width: double.infinity,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      ProviderCoverBanner(
+                                        url: coverUrl,
+                                        height: 120,
+                                        alignment: coverAlignment,
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                          top: Radius.circular(21),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                      Positioned(
+                                        top: 10,
+                                        right: 10,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xBA0F172A),
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            border: Border.all(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.2),
+                                              width: 0.8,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                hasRating
+                                                    ? Icons.star_rounded
+                                                    : Icons
+                                                        .auto_awesome_rounded,
+                                                color: const Color(0xFFFBBF24),
+                                                size: 14,
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Text(
+                                                ratingText,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 11.5,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 6,
-                                  children: [
-                                    _MiniChip(label: 'Grooming'),
-                                    _MiniChip(label: 'Spa'),
-                                  ],
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      14,
+                                      11,
+                                      14,
+                                      12,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${provider['name'] ?? 'Đối tác PawCare'}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 15.5,
+                                            color: onSurface,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Row(
+                                          children: [
+                                            Icon(
+                                              Icons.location_on_outlined,
+                                              size: 14,
+                                              color: isDark
+                                                  ? const Color(0xFF9CBAC3)
+                                                  : const Color(0xFF6B8791),
+                                            ),
+                                            const SizedBox(width: 3),
+                                            Expanded(
+                                              child: Text(
+                                                '${provider['service_area'] ?? provider['address'] ?? 'Đang cập nhật khu vực'}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: isDark
+                                                      ? const Color(0xFF9CBAC3)
+                                                      : const Color(0xFF6B8791),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const Spacer(),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          children: [
+                                            _MiniChip(label: typeLabel),
+                                            const _MiniChip(
+                                              label: 'Bảo vệ Escrow',
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1053,7 +1115,6 @@ class _NotificationsState extends State<_Notifications> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final onSurface = Theme.of(context).colorScheme.onSurface;
 
     return LiquidModalSheet(
       title: 'Thông báo',
@@ -1137,11 +1198,16 @@ class _NotificationsState extends State<_Notifications> {
             itemBuilder: (itemContext, index) {
               final item = rows[index];
               final isRead = !NotificationCenter.isUnread(item);
-              return LiquidGlassCard(
+              return NotificationItemCard(
                 key: ValueKey<String>('sheet-notif-${item['id'] ?? index}'),
-                padding: const EdgeInsets.all(14),
-                radius: 18,
-                blur: 10,
+                title: '${item['title'] ?? 'Thông báo PawCare'}',
+                body: AppFormatters.replaceRawStatusInNotification(
+                  '${item['content'] ?? item['message'] ?? ''}',
+                ),
+                timeLabel: AppFormatters.relativeTime(
+                  item['created_at'] ?? item['createdAt'],
+                ),
+                unread: !isRead,
                 onTap: () => NotificationCenter.instance.openNotification(
                   context: itemContext,
                   api: widget.api,
@@ -1154,74 +1220,6 @@ class _NotificationsState extends State<_Notifications> {
                       Navigator.of(sheetContext).pop();
                     }
                   },
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: isRead
-                            ? (isDark
-                                ? const Color(0xFF334155)
-                                : const Color(0xFFF1F5F9))
-                            : AppColors.teal.withValues(alpha: .14),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        isRead
-                            ? Icons.notifications_none_rounded
-                            : Icons.notifications_active_rounded,
-                        color: isRead
-                            ? (isDark
-                                ? const Color(0xFF94A3B8)
-                                : const Color(0xFF64748B))
-                            : AppColors.teal,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${item['title'] ?? 'Thông báo PawCare'}',
-                            style: TextStyle(
-                              fontWeight:
-                                  isRead ? FontWeight.w600 : FontWeight.w800,
-                              fontSize: 14.5,
-                              color: onSurface,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            AppFormatters.replaceRawStatusInNotification(
-                              '${item['content'] ?? item['message'] ?? ''}',
-                            ),
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              height: 1.35,
-                              color: isDark
-                                  ? const Color(0xFF94A3B8)
-                                  : const Color(0xFF475569),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (!isRead)
-                      Container(
-                        margin: const EdgeInsets.only(top: 4, left: 6),
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: AppColors.coral,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                  ],
                 ),
               );
             },

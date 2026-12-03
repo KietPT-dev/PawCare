@@ -240,7 +240,11 @@ class GlassIconButton extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           button,
-          Positioned(right: 0, top: 0, child: badge!),
+          Positioned(
+            right: -3,
+            top: -3,
+            child: IgnorePointer(child: badge!),
+          ),
         ],
       );
     }
@@ -429,6 +433,267 @@ class LiquidModalSheet extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Formats unread counts consistently: hides non-positive numbers and caps >99.
+String formatUnreadBadge(int count) {
+  if (count <= 0) return '';
+  if (count > 99) return '99+';
+  return '$count';
+}
+
+/// Pill badge displaying unread count (`1`..`99+`), hidden automatically at `0`.
+class CountBadge extends StatelessWidget {
+  const CountBadge({
+    super.key,
+    required this.count,
+    this.compact = false,
+  });
+
+  final int count;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = formatUnreadBadge(count);
+    if (text.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final minSize = compact ? 16.0 : 18.0;
+    return Semantics(
+      label: '$text chưa đọc',
+      child: Container(
+        constraints: BoxConstraints(minWidth: minSize, minHeight: minSize),
+        padding: EdgeInsets.symmetric(
+          horizontal: text.length > 1 ? 5 : 4,
+          vertical: 1.5,
+        ),
+        decoration: BoxDecoration(
+          color: AppColors.coral,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: isDark ? AppColors.darkSurface : Colors.white,
+            width: 1.5,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.coral.withValues(alpha: 0.32),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          text,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: compact ? 9.5 : 10.5,
+            height: 1.05,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Accessible notification row distinguishing unread vs read items with
+/// surface contrast, left indicator bar, iconography, and font weight.
+class NotificationItemCard extends StatelessWidget {
+  const NotificationItemCard({
+    super.key,
+    required this.title,
+    required this.body,
+    required this.unread,
+    this.timeLabel,
+    this.onTap,
+  });
+
+  final String title;
+  final String body;
+  final bool unread;
+  final String? timeLabel;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final bgColor = unread
+        ? (isDark ? const Color(0xFF1A2A3E) : Colors.white)
+        : (isDark
+            ? const Color(0xFF101927).withValues(alpha: 0.82)
+            : const Color(0xFFE9EFF5).withValues(alpha: 0.9));
+    final borderColor = unread
+        ? AppColors.teal.withValues(alpha: isDark ? 0.48 : 0.34)
+        : (isDark
+            ? Colors.white.withValues(alpha: 0.07)
+            : const Color(0xFFD5E0EA));
+    final titleColor = unread
+        ? onSurface
+        : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155));
+    final bodyColor = unread
+        ? (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155))
+        : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569));
+
+    return Semantics(
+      button: onTap != null,
+      label: unread ? 'Chưa đọc: $title' : 'Đã đọc: $title',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: Material(
+          color: bgColor,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: borderColor,
+                  width: unread ? 1.3 : 1.0,
+                ),
+              ),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (unread)
+                      Container(
+                        width: 4,
+                        color: AppColors.teal,
+                      ),
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          unread ? 12 : 14,
+                          13,
+                          14,
+                          13,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: unread
+                                    ? AppColors.teal.withValues(
+                                        alpha: isDark ? 0.22 : 0.14,
+                                      )
+                                    : (isDark
+                                        ? const Color(0xFF1E293B)
+                                        : const Color(0xFFDCE5EE)),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                unread
+                                    ? Icons.notifications_active_rounded
+                                    : Icons.notifications_none_rounded,
+                                color: unread
+                                    ? AppColors.teal
+                                    : (isDark
+                                        ? const Color(0xFF94A3B8)
+                                        : const Color(0xFF64748B)),
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          title,
+                                          style: TextStyle(
+                                            fontWeight: unread
+                                                ? FontWeight.w800
+                                                : FontWeight.w600,
+                                            fontSize: 14.5,
+                                            color: titleColor,
+                                          ),
+                                        ),
+                                      ),
+                                      if (unread) ...[
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.teal.withValues(
+                                              alpha: isDark ? 0.24 : 0.12,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: const Text(
+                                            'Mới',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppColors.teal,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  if (body.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      body,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        height: 1.36,
+                                        fontWeight: unread
+                                            ? FontWeight.w500
+                                            : FontWeight.w400,
+                                        color: bodyColor,
+                                      ),
+                                    ),
+                                  ],
+                                  if (timeLabel != null &&
+                                      timeLabel!.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      timeLabel!,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: isDark
+                                            ? const Color(0xFF64748B)
+                                            : const Color(0xFF64748B),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
