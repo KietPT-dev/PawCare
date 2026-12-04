@@ -7,6 +7,7 @@ import {
   classifyNotificationIntent,
   countUnreadNotifications,
   isBookingNotification,
+  isDisputeNotification,
   isNotificationRead,
   normalizeNotificationList,
   parsePositiveId,
@@ -210,15 +211,80 @@ describe('notificationModel - destination routing and fallback handling', () => 
     const unsupportedRes = await resolveNotificationNavigation(
       {
         id: 35,
-        title: 'Khiếu nại mới',
-        notification_type: 'COMPLAINT',
-        reference_type: 'COMPLAINT',
+        title: 'Cảnh báo rủi ro',
+        notification_type: 'AI_RISK',
+        reference_type: 'AI_RISK_SCORE',
         reference_id: 4,
       },
       { apiCall, token: 'tok' }
     )
     expect(unsupportedRes.destination).toBe('notifications')
     expect(unsupportedRes.reason).toBe('unsupported_type')
+  })
+
+  it('routes DISPUTE / COMPLAINT and BOOKING_DISPUTE notifications directly to the booking dispute record and handles 403/404/missing ID', async () => {
+    const apiCall = vi.fn(async path => {
+      if (path === '/disputes/4') {
+        return { id: 4, bookingId: 88, status: 'OPEN', messages: [], responseStates: [] }
+      }
+      if (path === '/disputes/403') throw new ApiError('Không có quyền xem hồ sơ này', 403)
+      if (path === '/disputes/404') throw new ApiError('Không tìm thấy hồ sơ tranh chấp', 404)
+      if (path === '/bookings') {
+        return [{ id: 88, customer_name: 'Minh', status: 'DISPUTED', service_name: 'Spa' }]
+      }
+      return []
+    })
+
+    const complaintNotif = {
+      id: 40,
+      title: 'Cập nhật tranh chấp',
+      content: 'Admin đã gửi cập nhật về hồ sơ tranh chấp.',
+      notification_type: 'DISPUTE',
+      reference_type: 'COMPLAINT',
+      reference_id: 4,
+    }
+    expect(isDisputeNotification(complaintNotif)).toBe(true)
+
+    const okDispute = await resolveNotificationNavigation(complaintNotif, { apiCall, token: 'tok' })
+    expect(okDispute.destination).toBe('bookings')
+    expect(okDispute.bookingId).toBe(88)
+    expect(okDispute.openDispute).toBe(true)
+    expect(okDispute.complaintId).toBe(4)
+
+    const bookingDispute = await resolveNotificationNavigation(
+      {
+        id: 41,
+        title: 'Booking đang có tranh chấp',
+        notification_type: 'BOOKING_DISPUTE',
+        reference_type: 'BOOKING',
+        reference_id: 88,
+      },
+      { apiCall, token: 'tok' }
+    )
+    expect(bookingDispute.destination).toBe('bookings')
+    expect(bookingDispute.bookingId).toBe(88)
+    expect(bookingDispute.openDispute).toBe(true)
+
+    const forbiddenDispute = await resolveNotificationNavigation(
+      { id: 42, notification_type: 'DISPUTE', reference_type: 'COMPLAINT', reference_id: 403 },
+      { apiCall, token: 'tok' }
+    )
+    expect(forbiddenDispute.destination).toBe('notifications')
+    expect(forbiddenDispute.reason).toBe('forbidden')
+
+    const deletedDispute = await resolveNotificationNavigation(
+      { id: 43, notification_type: 'DISPUTE', reference_type: 'COMPLAINT', reference_id: 404 },
+      { apiCall, token: 'tok' }
+    )
+    expect(deletedDispute.destination).toBe('notifications')
+    expect(deletedDispute.reason).toBe('target_deleted')
+
+    const missingRefDispute = await resolveNotificationNavigation(
+      { id: 44, notification_type: 'DISPUTE', reference_type: 'COMPLAINT', reference_id: null },
+      { apiCall, token: 'tok' }
+    )
+    expect(missingRefDispute.destination).toBe('notifications')
+    expect(missingRefDispute.reason).toBe('missing_reference')
   })
 })
 

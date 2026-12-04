@@ -4,6 +4,12 @@ import { money, dateTime } from '../../shared/format'
 import { Empty, ErrorState, Loading, Status, Badge, Modal } from '../../shared/ui'
 import { Icons } from '../../shared/icons'
 import { providerActions } from './actions'
+import DisputeCorrespondenceModal from '../disputes/DisputeCorrespondenceModal'
+import {
+  disputeStatusMeta,
+  fetchBookingDispute,
+  normalizeDisputeForProvider,
+} from '../disputes/disputeModel'
 
 const STATUS_GROUPS = [
   { id: '', label: 'Tất cả' },
@@ -11,6 +17,7 @@ const STATUS_GROUPS = [
   { id: 'CONFIRMED', label: 'Đã xác nhận' },
   { id: 'IN_SERVICE', label: 'Đang chăm sóc' },
   { id: 'SERVICE_DONE', label: 'Chờ khách duyệt' },
+  { id: 'DISPUTED', label: 'Tranh chấp' },
   { id: 'COMPLETED', label: 'Đã hoàn tất' },
   { id: 'CANCELLED', label: 'Đã hủy' },
 ]
@@ -28,7 +35,22 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
   const [detail, setDetail] = useState(null)
   const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  // Dispute summary inside Booking Detail + full Dispute Correspondence modal
+  const [disputeSummary, setDisputeSummary] = useState({
+    bookingId: null,
+    state: 'idle', // 'idle' | 'loading' | 'found' | 'not_found' | 'forbidden' | 'error'
+    dispute: null,
+    error: '',
+  })
+  const [disputeModalOpen, setDisputeModalOpen] = useState(false)
+  const [disputeModalTarget, setDisputeModalTarget] = useState({
+    complaintId: null,
+    initialDispute: null,
+  })
+
   const handledFocusNonceRef = useRef(null)
+  const disputeProbeReqRef = useRef(0)
 
   const load = async (isManual = false) => {
     if (isManual) setRefreshing(true)
@@ -53,7 +75,8 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
       const matchStatus =
         !status ||
         x.status === status ||
-        (status === 'IN_SERVICE' && (x.status === 'IN_SERVICE' || x.status === 'CHECKED_IN'))
+        (status === 'IN_SERVICE' && (x.status === 'IN_SERVICE' || x.status === 'CHECKED_IN')) ||
+        (status === 'DISPUTED' && (x.status === 'DISPUTED' || x.status === 'SYSTEM_REVIEW'))
       const matchDate =
         !date || String(x.booking_start || '').slice(0, 10) === date
       const matchQuery =
@@ -63,21 +86,113 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
     })
   }, [rows, status, date, query])
 
-  const open = x => {
+  const probeBookingDispute = async bookingId => {
+    if (!token || !bookingId) return
+    const reqId = ++disputeProbeReqRef.current
+    setDisputeSummary({
+      bookingId,
+      state: 'loading',
+      dispute: null,
+      error: '',
+    })
+
+    try {
+      const found = await fetchBookingDispute(bookingId, token)
+      if (reqId !== disputeProbeReqRef.current) return
+      setDisputeSummary({
+        bookingId,
+        state: 'found',
+        dispute: found,
+        error: '',
+      })
+    } catch (err) {
+      if (reqId !== disputeProbeReqRef.current) return
+      if (err?.status === 404) {
+        setDisputeSummary({
+          bookingId,
+          state: 'not_found',
+          dispute: null,
+          error: '',
+        })
+      } else if (err?.status === 403) {
+        setDisputeSummary({
+          bookingId,
+          state: 'forbidden',
+          dispute: null,
+          error: err.message || 'Bạn không có quyền truy cập hồ sơ tranh chấp của Booking này.',
+        })
+      } else {
+        setDisputeSummary({
+          bookingId,
+          state: 'error',
+          dispute: null,
+          error: err?.message || 'Không thể kiểm tra hồ sơ tranh chấp.',
+        })
+      }
+    }
+  }
+
+  const open = (x, { showDispute = false, complaintId = null, preloadedDispute = null } = {}) => {
     setDetail(x)
-    setNote(x.provider_note || '')
+    setNote(x?.provider_note || '')
+    if (showDispute) {
+      setDisputeModalTarget({
+        complaintId,
+        initialDispute: preloadedDispute,
+      })
+      setDisputeModalOpen(true)
+      if (preloadedDispute) {
+        const normalized = normalizeDisputeForProvider(preloadedDispute)
+        setDisputeSummary({
+          bookingId: x?.id ?? normalized?.bookingId ?? null,
+          state: 'found',
+          dispute: normalized,
+          error: '',
+        })
+      } else if (x?.id) {
+        probeBookingDispute(x.id)
+      }
+    } else {
+      setDisputeModalOpen(false)
+      setDisputeModalTarget({ complaintId: null, initialDispute: null })
+      if (x?.id) {
+        probeBookingDispute(x.id)
+      }
+    }
+  }
+
+  const closeAllModals = () => {
+    disputeProbeReqRef.current += 1
+    setDisputeModalOpen(false)
+    setDisputeModalTarget({ complaintId: null, initialDispute: null })
+    setDetail(null)
+  }
+
+  const openDisputeModalFromSummary = () => {
+    setDisputeModalTarget({
+      complaintId: disputeSummary.dispute?.id ?? null,
+      initialDispute: disputeSummary.dispute ?? null,
+    })
+    setDisputeModalOpen(true)
   }
 
   useEffect(() => {
     if (!focusBooking?.nonce || handledFocusNonceRef.current === focusBooking.nonce) return
     const targetId = Number(focusBooking.bookingId)
-    const matched = rows.find(x => Number(x.id) === targetId) || focusBooking.booking
-    if (matched) {
+    const matched =
+      (targetId ? rows.find(x => Number(x.id) === targetId) : null) ||
+      focusBooking.booking
+
+    if (matched || focusBooking.complaintId) {
       handledFocusNonceRef.current = focusBooking.nonce
       setQuery('')
       setStatus('')
       setDate('')
-      open(matched)
+      open(matched || { id: targetId || null, status: 'DISPUTED' }, {
+        showDispute: Boolean(focusBooking.openDispute),
+        complaintId: focusBooking.complaintId ?? null,
+        initialDispute: focusBooking.preloadedDispute ?? null,
+      })
     } else if (!loading) {
       handledFocusNonceRef.current = focusBooking.nonce
     }
@@ -121,7 +236,7 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
         token
       )
       setSuccessMsg(`Cập nhật trạng thái Booking #${detail.id} thành công!`)
-      setDetail(null)
+      closeAllModals()
       setTimeout(() => setSuccessMsg(''), 5000)
       await load()
       if (onMutated) onMutated()
@@ -139,13 +254,17 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
     } catch (e) { setError(e.message) }
   }
 
+  const summaryMeta = disputeSummary.dispute
+    ? disputeStatusMeta(disputeSummary.dispute.status)
+    : null
+
   return (
     <div className="bookings-page-container">
       {/* Header */}
       <header className="page-header">
         <div className="page-header-left">
           <div className="page-title-row">
-            <h1 className="page-title">Quản lý Lịch hẹn & Booking</h1>
+            <h1 className="page-title">Quản lý Lịch hẹn &amp; Booking</h1>
             <span className="badge badge-primary">
               <Icons.Shield size={12} />
               Bảo chứng Escrow
@@ -253,7 +372,7 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Mã & Khách hàng</th>
+                  <th>Mã &amp; Khách hàng</th>
                   <th>Thú cưng</th>
                   <th>Dịch vụ</th>
                   <th>Lịch hẹn</th>
@@ -322,6 +441,15 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
                         >
                           Chi tiết
                         </button>
+                        {(b.status === 'DISPUTED' || b.status === 'SYSTEM_REVIEW') && (
+                          <button
+                            type="button"
+                            className="btn-primary btn-sm"
+                            onClick={() => open(b, { showDispute: true })}
+                          >
+                            Hồ sơ tranh chấp
+                          </button>
+                        )}
                         {providerActions[b.status]?.map(([next, label]) => (
                           <button
                             key={next}
@@ -369,11 +497,11 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
       </section>
 
       {/* Booking Detail Modal */}
-      {detail && (
+      {detail && !disputeModalOpen && (
         <Modal
           title={`Chi tiết Booking #${detail.id}`}
           subtitle={`Tạo lúc ${dateTime(detail.created_at || detail.booking_start)}`}
-          onClose={() => setDetail(null)}
+          onClose={closeAllModals}
           maxWidth="640px"
         >
           <div className="booking-detail-modal-content">
@@ -514,6 +642,110 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
               </div>
             )}
 
+            {/* Dispute Record & Evidence Correspondence Section */}
+            <section className="dispute-booking-card" aria-label="Hồ sơ tranh chấp của Booking">
+              {disputeSummary.state === 'loading' ? (
+                <div className="dispute-booking-row">
+                  <span className="text-muted" style={{ fontSize: '13px' }}>
+                    Đang kiểm tra hồ sơ tranh chấp của Booking…
+                  </span>
+                </div>
+              ) : disputeSummary.state === 'found' && disputeSummary.dispute ? (
+                <div
+                  className={`dispute-booking-box ${
+                    disputeSummary.dispute.awaitingProviderResponse && disputeSummary.dispute.isOpen
+                      ? 'needs-response'
+                      : disputeSummary.dispute.isOpen
+                        ? 'active-dispute'
+                        : 'closed-dispute'
+                  }`}
+                >
+                  <div className="dispute-booking-top">
+                    <div className="dispute-booking-title-group">
+                      <Icons.Shield size={17} className="text-teal" />
+                      <strong>Hồ sơ tranh chấp #{disputeSummary.dispute.id}</strong>
+                      {summaryMeta && (
+                        <Badge variant={summaryMeta.badgeVariant} dot>
+                          {summaryMeta.label}
+                        </Badge>
+                      )}
+                      {disputeSummary.dispute.awaitingProviderResponse && disputeSummary.dispute.isOpen && (
+                        <Badge variant="warning" dot>
+                          Admin yêu cầu giải trình
+                        </Badge>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className={disputeSummary.dispute.isOpen ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'}
+                      onClick={openDisputeModalFromSummary}
+                    >
+                      <Icons.FileText size={14} />
+                      <span>
+                        {disputeSummary.dispute.isOpen
+                          ? 'Mở hồ sơ & Gửi bằng chứng'
+                          : 'Xem lịch sử tranh chấp'}
+                      </span>
+                    </button>
+                  </div>
+                  <p className="dispute-booking-desc">
+                    {disputeSummary.dispute.awaitingProviderResponse && disputeSummary.dispute.isOpen
+                      ? 'Quản trị viên PawCare đang yêu cầu cơ sở bổ sung giải trình hoặc bằng chứng. Bấm để xem yêu cầu và phản hồi riêng với Admin.'
+                      : disputeSummary.dispute.isOpen
+                        ? `Đang có ${disputeSummary.dispute.messages.length} trao đổi trong nhánh làm việc riêng với Admin. Bạn có thể gửi giải trình và đính kèm ảnh/PDF bằng chứng.`
+                        : `Hồ sơ đã đóng (${disputeSummary.dispute.messages.length} trao đổi lưu trữ). Bạn có thể mở xem lại lịch sử và bằng chứng đã gửi.`}
+                  </p>
+                </div>
+              ) : disputeSummary.state === 'forbidden' ? (
+                <div className="dispute-booking-box denied-dispute">
+                  <div className="dispute-booking-top">
+                    <div className="dispute-booking-title-group">
+                      <Icons.AlertCircle size={16} />
+                      <strong>Không có quyền xem hồ sơ tranh chấp</strong>
+                    </div>
+                  </div>
+                  <p className="dispute-booking-desc">{disputeSummary.error}</p>
+                </div>
+              ) : disputeSummary.state === 'error' ? (
+                <div className="dispute-booking-box denied-dispute">
+                  <div className="dispute-booking-top">
+                    <div className="dispute-booking-title-group">
+                      <Icons.AlertCircle size={16} />
+                      <strong>Không thể kiểm tra hồ sơ tranh chấp</strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() => probeBookingDispute(detail.id)}
+                    >
+                      <Icons.Refresh size={13} />
+                      <span>Thử lại</span>
+                    </button>
+                  </div>
+                  <p className="dispute-booking-desc">{disputeSummary.error}</p>
+                </div>
+              ) : (
+                <div className="dispute-booking-box no-dispute">
+                  <div className="dispute-booking-top">
+                    <div className="dispute-booking-title-group">
+                      <Icons.Shield size={16} className="text-teal" />
+                      <strong>Hồ sơ tranh chấp: Không phát sinh</strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={openDisputeModalFromSummary}
+                    >
+                      <span>Xem trạng thái</span>
+                    </button>
+                  </div>
+                  <p className="dispute-booking-desc">
+                    Booking này hiện không có hồ sơ tranh chấp nào từ khách hàng.
+                  </p>
+                </div>
+              )}
+            </section>
+
             {/* Provider Note Input */}
             <div className="form-group" style={{ marginTop: '16px' }}>
               <label className="form-label">
@@ -536,7 +768,7 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => setDetail(null)}
+                onClick={closeAllModals}
                 disabled={submitting}
               >
                 Đóng
@@ -557,6 +789,37 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
             </div>
           </div>
         </Modal>
+      )}
+
+      {/* Dispute Correspondence & Evidence Modal */}
+      {disputeModalOpen && (detail || disputeModalTarget.complaintId) && (
+        <DisputeCorrespondenceModal
+          isOpen={disputeModalOpen}
+          token={token}
+          booking={detail}
+          complaintId={disputeModalTarget.complaintId}
+          initialDispute={disputeModalTarget.initialDispute}
+          onBackToBooking={
+            detail?.id && detail?.service_name
+              ? () => setDisputeModalOpen(false)
+              : undefined
+          }
+          onClose={closeAllModals}
+          onDisputeLoaded={(loaded, errKind) => {
+            if (loaded) {
+              setDisputeSummary({
+                bookingId: detail?.id ?? loaded.bookingId ?? null,
+                state: 'found',
+                dispute: loaded,
+                error: '',
+              })
+            } else if (errKind === 'not_found') {
+              setDisputeSummary(prev => ({ ...prev, state: 'not_found', dispute: null }))
+            } else if (errKind === 'forbidden') {
+              setDisputeSummary(prev => ({ ...prev, state: 'forbidden', dispute: null }))
+            }
+          }}
+        />
       )}
     </div>
   )

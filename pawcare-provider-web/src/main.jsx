@@ -271,6 +271,9 @@ function App() {
       setFocusBooking({
         bookingId: outcome.bookingId,
         booking: outcome.booking,
+        openDispute: Boolean(outcome.openDispute),
+        complaintId: outcome.complaintId ?? null,
+        preloadedDispute: outcome.preloadedDispute ?? null,
         nonce: `${Date.now()}-${Math.random()}`,
       })
       setPage('bookings')
