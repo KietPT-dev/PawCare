@@ -6,6 +6,7 @@ import {
   countUnreadNotifications,
   getNotificationId,
   isBookingNotification,
+  isDisputeNotification,
   isNotificationRead,
 } from './notificationModel'
 import { useNotificationCenter } from './useNotificationCenter'
@@ -107,6 +108,9 @@ export default function Notifications({
       t.includes('giải ngân')
     ) {
       return <Icons.Wallet size={18} className="text-emerald" />
+    }
+    if (isDisputeNotification(n)) {
+      return <Icons.Shield size={18} className="text-amber" />
     }
     if (refType === 'ESCROW' || t.includes('escrow') || t.includes('bảo chứng')) {
       return <Icons.Shield size={18} className="text-teal" />
@@ -300,7 +304,8 @@ export default function Notifications({
               const unread = !isNotificationRead(x)
               const rowId = getNotificationId(x)
               const isSelected = selectedId !== null && rowId === selectedId
-              const showBookingBtn = isBookingNotification(x)
+              const showDisputeBtn = isDisputeNotification(x)
+              const showBookingBtn = !showDisputeBtn && isBookingNotification(x)
 
               return (
                 <div
@@ -336,7 +341,7 @@ export default function Notifications({
                     </span>
                   </div>
 
-                  {showBookingBtn && (
+                  {(showDisputeBtn || showBookingBtn) && (
                     <div className="notification-actions-group">
                       <button
                         type="button"
@@ -346,8 +351,8 @@ export default function Notifications({
                           handleOpenRow(x)
                         }}
                       >
-                        <Icons.Bookings size={13} />
-                        <span>Xem booking</span>
+                        {showDisputeBtn ? <Icons.Shield size={13} /> : <Icons.Bookings size={13} />}
+                        <span>{showDisputeBtn ? 'Xem tranh chấp' : 'Xem booking'}</span>
                       </button>
                     </div>
                   )}

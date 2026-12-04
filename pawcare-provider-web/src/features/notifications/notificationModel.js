@@ -81,6 +81,17 @@ function normalizedCode(value) {
     : ''
 }
 
+export function isDisputeNotification(item) {
+  if (!item || typeof item !== 'object') return false
+  const refType = normalizedCode(item.reference_type ?? item.referenceType)
+  const notifType = normalizedCode(item.notification_type ?? item.notificationType)
+  if (refType === 'COMPLAINT' || refType === 'DISPUTE') return true
+  if (notifType === 'DISPUTE' || notifType === 'COMPLAINT' || notifType === 'BOOKING_DISPUTE') {
+    return true
+  }
+  return false
+}
+
 export function isBookingNotification(item) {
   if (!item || typeof item !== 'object') return false
   const refType = normalizedCode(item.reference_type ?? item.referenceType)
@@ -108,7 +119,7 @@ export function classifyNotificationIntent(item) {
   const notifType = normalizedCode(item.notification_type ?? item.notificationType)
   const refId = parsePositiveId(item.reference_id ?? item.referenceId)
 
-  // 1. Booking notifications -> must have a valid booking ID to open the corresponding booking
+  // 1. Booking notifications (including BOOKING_DISPUTE with reference_type=BOOKING)
   if (refType === 'BOOKING' || (!refType && notifType.startsWith('BOOKING'))) {
     if (refId === null) {
       return {
@@ -117,10 +128,30 @@ export function classifyNotificationIntent(item) {
         explanation: 'Thông báo lịch hẹn này thiếu mã tham chiếu booking nên không thể mở chi tiết đơn đặt lịch.',
       }
     }
-    return { kind: 'booking', refId }
+    return {
+      kind: 'booking',
+      refId,
+      openDispute: notifType === 'BOOKING_DISPUTE',
+    }
   }
 
-  // 2. Chat / Conversation notifications -> must have a valid conversation ID
+  // 2. Dispute / Complaint notifications (reference_type=COMPLAINT|DISPUTE)
+  if (
+    refType === 'COMPLAINT' ||
+    refType === 'DISPUTE' ||
+    (!refType && (notifType === 'DISPUTE' || notifType === 'COMPLAINT'))
+  ) {
+    if (refId === null) {
+      return {
+        kind: 'fallback',
+        reason: 'missing_reference',
+        explanation: 'Thông báo tranh chấp này thiếu mã hồ sơ tham chiếu nên không thể mở chi tiết hồ sơ tranh chấp.',
+      }
+    }
+    return { kind: 'dispute', refId }
+  }
+
+  // 3. Chat / Conversation notifications -> must have a valid conversation ID
   if (
     refType === 'CONVERSATION' ||
     (!refType && (notifType === 'CHAT_MESSAGE' || notifType === 'CHAT' || notifType === 'MESSAGE'))
@@ -135,7 +166,7 @@ export function classifyNotificationIntent(item) {
     return { kind: 'conversation', refId }
   }
 
-  // 3. Wallet, Withdrawal, Payout
+  // 4. Wallet, Withdrawal, Payout
   if (refType === 'WITHDRAWAL' || refType === 'WITHDRAWAL_REQUEST' || (!refType && notifType === 'WITHDRAWAL')) {
     return { kind: 'wallet', subKind: 'withdrawal', refId }
   }
@@ -146,12 +177,12 @@ export function classifyNotificationIntent(item) {
     return { kind: 'wallet', subKind: 'wallet', refId }
   }
 
-  // 4. Reviews
+  // 5. Reviews
   if (refType === 'REVIEW' || (!refType && notifType === 'REVIEW')) {
     return { kind: 'reviews', refId }
   }
 
-  // 5. Operations & Reports & Provider Profile
+  // 6. Operations & Reports & Provider Profile
   if (refType === 'SERVICE' || (!refType && notifType === 'SERVICE')) {
     return { kind: 'operations', page: 'services', label: 'Dịch vụ', endpoint: '/provider/services', refId }
   }
@@ -168,7 +199,7 @@ export function classifyNotificationIntent(item) {
     return { kind: 'provider_profile', refId }
   }
 
-  // 6. Missing reference vs Unsupported type
+  // 7. Missing reference vs Unsupported type
   const genericTypes = new Set(['', 'SYSTEM', 'GENERAL', 'INFO', 'ANNOUNCEMENT', 'NOTIFICATION'])
   if (!refType && genericTypes.has(notifType)) {
     return {
@@ -221,6 +252,7 @@ export async function resolveNotificationNavigation(
         destination: 'bookings',
         bookingId: intent.refId,
         booking: matched,
+        openDispute: Boolean(intent.openDispute),
         bookingsList,
       }
     } catch (error) {
@@ -232,6 +264,7 @@ export async function resolveNotificationNavigation(
           destination: 'bookings',
           bookingId: intent.refId,
           booking: cached,
+          openDispute: Boolean(intent.openDispute),
         }
       }
       return {
@@ -239,6 +272,60 @@ export async function resolveNotificationNavigation(
         notification: item,
         reason: 'verification_failed',
         explanation: `Không thể tải Booking #${intent.refId} (${error.message || 'Lỗi kết nối'}). Bạn có thể xem nội dung thông báo tại đây.`,
+      }
+    }
+  }
+
+  if (intent.kind === 'dispute') {
+    try {
+      const dispute = await apiCall(`/disputes/${intent.refId}`, { cache: 'no-store' }, token)
+      const bookingId = parsePositiveId(dispute?.bookingId ?? dispute?.booking_id)
+
+      let bookingsList = null
+      let matchedBooking = null
+      if (bookingId !== null) {
+        try {
+          bookingsList = rowsOf(await apiCall('/bookings', { cache: 'no-store' }, token))
+          matchedBooking = bookingsList.find(b => parsePositiveId(b.id) === bookingId) || null
+        } catch (_) {
+          matchedBooking =
+            (Array.isArray(cachedBookings) &&
+              cachedBookings.find(b => parsePositiveId(b.id) === bookingId)) ||
+            null
+        }
+      }
+
+      return {
+        destination: 'bookings',
+        bookingId,
+        booking: matchedBooking || (bookingId ? { id: bookingId, status: 'DISPUTED' } : null),
+        openDispute: true,
+        complaintId: parsePositiveId(dispute?.id) ?? intent.refId,
+        preloadedDispute: dispute,
+        ...(Array.isArray(bookingsList) ? { bookingsList } : {}),
+      }
+    } catch (error) {
+      if (error?.status === 403) {
+        return {
+          destination: 'notifications',
+          notification: item,
+          reason: 'forbidden',
+          explanation: `Bạn không có quyền truy cập hồ sơ tranh chấp #${intent.refId}.`,
+        }
+      }
+      if (error?.status === 404) {
+        return {
+          destination: 'notifications',
+          notification: item,
+          reason: 'target_deleted',
+          explanation: `Hồ sơ tranh chấp #${intent.refId} không tồn tại hoặc đã bị xóa.`,
+        }
+      }
+      return {
+        destination: 'notifications',
+        notification: item,
+        reason: 'verification_failed',
+        explanation: `Không thể tải hồ sơ tranh chấp #${intent.refId} (${error.message || 'Lỗi kết nối'}). Bạn có thể xem nội dung thông báo tại đây.`,
       }
     }
   }
