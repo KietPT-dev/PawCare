@@ -38,9 +38,8 @@ pawcare:
     app-deep-link-base: ${PAWCARE_APP_DEEP_LINK_BASE:pawcare://auth}
   wallet:
     # SePay sends Authorization: Apikey <token> (or Bearer <token>). This
-    # local fallback prevents a blank token; production must override it with
-    # PAWCARE_WALLET_WEBHOOK_TOKEN and keep that value out of source control.
-    webhook-token: ${PAWCARE_WALLET_WEBHOOK_TOKEN:pawcare_secret_2026}
+    # An unset token disables webhook processing.
+    webhook-token: ${PAWCARE_WALLET_WEBHOOK_TOKEN:}
     expiry-check-ms: ${PAWCARE_WALLET_EXPIRY_CHECK_MS:900000}
     vietqr:
       # A real business bank account is configured by environment, never in client code.

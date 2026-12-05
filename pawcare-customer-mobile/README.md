@@ -1,7 +1,7 @@
 # PawCare Customer Mobile
 
 Flutter client for the PawCare Customer role. It uses one `AppConfig` endpoint;
-the saved URL is restored with the customer's session.
+the current build selects the endpoint, even when a previous session saved another URL.
 
 ## Structure
 
@@ -16,7 +16,7 @@ No customer configuration screen is shown. For a deployed environment, provide
 the endpoint as a build-time value:
 
 ```bash
-flutter run --dart-define=PAWCARE_API_URL=https://api.example.com/api/v1
+flutter run --dart-define=PAWCARE_API_URL=https://api.pawcare.click/api/v1
 ```
 
 ## Start after installing Flutter

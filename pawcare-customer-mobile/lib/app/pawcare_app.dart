@@ -93,8 +93,8 @@ class _PawCareAppState extends State<PawCareApp> {
   Future<void> _restore() async {
     try {
       final dark = await _store.readDarkMode();
-      final savedUrl = await _store.readApiUrl();
-      if (savedUrl != null && widget.api == null) _api.useBaseUrl(savedUrl);
+      // The current build selects the endpoint; an old session must not
+      // redirect credentials to the server used by an earlier build.
       final saved = await _store.readSession();
       AuthSession? renewed;
       if (saved != null) {
