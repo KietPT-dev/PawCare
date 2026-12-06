@@ -136,11 +136,14 @@ export function Modal({ isOpen = true, onClose, title, subtitle, children, maxWi
 
   if (!isOpen) return null
 
+  const resolvedMaxWidth =
+    typeof maxWidth === 'number' ? `${maxWidth}px` : String(maxWidth || '520px')
+
   return (
     <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget && onClose) onClose() }}>
-      <div className="modal-container" style={{ maxWidth: `${maxWidth}px` }} ref={modalRef}>
+      <div className="modal-container" style={{ maxWidth: resolvedMaxWidth }} ref={modalRef}>
         <div className="modal-header">
-          <div>
+          <div className="modal-header-text">
             <h3 className="modal-title">{title}</h3>
             {subtitle && <p className="modal-subtitle">{subtitle}</p>}
           </div>
