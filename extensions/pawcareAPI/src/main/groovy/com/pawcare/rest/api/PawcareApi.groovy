@@ -773,41 +773,712 @@ class PawcareService {
         }
     }
 
-    /** The session is verified here; the shared credential stays on the server. */
+    /**
+     * Session-verified Admin adapter for private dispute support correspondence.
+     * Supports:
+     *  - GET  ?mode=threads : paginated independent (complaint_id, audience) threads
+     *  - GET  ?mode=thread&id={complaintId}&audience={CUSTOMER|PROVIDER} (or &bookingId={bookingId})
+     *  - GET  ?mode=detail&id={complaintId}
+     *  - GET  ?mode=attachment&id={attachmentId}[&audience={CUSTOMER|PROVIDER}]
+     *  - POST ?mode=message&id={complaintId}
+     *  - POST ?mode=read&id={complaintId}
+     */
     private Object handleDisputeEvidence(String method) {
         Map profile = requireProfile(currentProfile(false))
         if (!isAdmin(profile)) throw new ApiException(403, 'Admin permission is required')
+
+        String mode = (query('mode') ?: 'detail').trim().toLowerCase()
+        if (mode == 'threads') {
+            if (method != 'GET') throw new ApiException(405, 'Method is not allowed for dispute threads')
+            return listDisputeThreads(profile)
+        }
+        if (mode == 'thread') {
+            if (method != 'GET') throw new ApiException(405, 'Method is not allowed for dispute thread detail')
+            return getDisputeThread(profile)
+        }
+        if (mode == 'read') {
+            if (method != 'POST') throw new ApiException(405, 'Method is not allowed for dispute read state')
+            return markDisputeThreadRead(profile)
+        }
+
+        Long id = asLong(query('id'), 'id')
+        if (id <= 0 || !(mode in ['detail', 'attachment', 'message']) || (mode == 'message' ? method != 'POST' : method != 'GET')) {
+            throw new ApiException(400, 'Invalid dispute request')
+        }
+
+        Map parsedBody = method == 'POST' ? requestBody() : [:]
+        String requestedAudience = query('audience')?.trim()?.toUpperCase()
+
         String token = System.getenv('PAWCARE_DISPUTE_BRIDGE_TOKEN') ?: ''
         String base = System.getenv('PAWCARE_DISPUTE_BRIDGE_URL') ?: 'http://127.0.0.1:8081'
-        if (token.length() < 32) throw new ApiException(503, 'Dispute bridge is not configured')
-        String mode = query('mode') ?: 'detail'
-        Long id = asLong(query('id'), 'id')
-        if (id <= 0 || !(mode in ['detail','attachment','message']) || (mode == 'message' ? method != 'POST' : method != 'GET')) throw new ApiException(400, 'Invalid dispute bridge request')
-        String suffix = mode == 'attachment' ? "/attachments/${id}" : "/${id}" + (mode == 'message' ? '/messages' : '')
-        java.net.HttpURLConnection conn = null
-        try {
-            conn = (java.net.HttpURLConnection) new URL(base.replaceAll('/+$','') + '/api/v1/internal/bonita-disputes' + suffix).openConnection()
-            conn.requestMethod = method
-            conn.connectTimeout = 5000
-            conn.readTimeout = 15000
-            conn.setRequestProperty('X-Pawcare-Dispute-Token', token)
-            conn.setRequestProperty('X-Pawcare-Admin-Id', String.valueOf(profile.id))
-            conn.setRequestProperty('Accept', 'application/json')
-            if (method == 'POST') {
-                conn.doOutput = true
-                conn.setRequestProperty('Content-Type', 'application/json')
-                byte[] data = JsonOutput.toJson(requestBody()).getBytes('UTF-8')
-                if (data.length > 9 * 1024 * 1024) throw new ApiException(413, 'Request too large')
-                conn.outputStream.withCloseable { it.write(data) }
+        if (token.length() >= 32) {
+            if (mode == 'attachment' && requestedAudience) {
+                verifyDisputeAttachmentAudience(id, requestedAudience)
             }
-            int status = conn.responseCode
-            if (status < 200 || status >= 300) throw new ApiException(status >= 400 && status < 500 ? status : 502, 'Không thể xử lý hồ sơ tranh chấp')
-            Object result = new JsonSlurper().parse(conn.inputStream, 'UTF-8')
-            if (!(result instanceof Map)) throw new ApiException(502, 'Invalid dispute bridge response')
-            return result
-        } catch (ApiException e) { throw e }
-          catch (Exception ignored) { throw new ApiException(502, 'Không thể kết nối dịch vụ tranh chấp') }
-          finally { if (conn != null) conn.disconnect() }
+            String suffix = mode == 'attachment' ? "/attachments/${id}" : "/${id}" + (mode == 'message' ? '/messages' : '')
+            java.net.HttpURLConnection conn = null
+            try {
+                conn = (java.net.HttpURLConnection) new URL(base.replaceAll('/+$', '') + '/api/v1/internal/bonita-disputes' + suffix).openConnection()
+                conn.requestMethod = method
+                conn.connectTimeout = 5000
+                conn.readTimeout = 15000
+                conn.setRequestProperty('X-Pawcare-Dispute-Token', token)
+                conn.setRequestProperty('X-Pawcare-Admin-Id', String.valueOf(profile.id))
+                conn.setRequestProperty('Accept', 'application/json')
+                if (method == 'POST') {
+                    conn.doOutput = true
+                    conn.setRequestProperty('Content-Type', 'application/json')
+                    byte[] data = JsonOutput.toJson(parsedBody).getBytes('UTF-8')
+                    if (data.length > 9 * 1024 * 1024) throw new ApiException(413, 'Request too large')
+                    conn.outputStream.withCloseable { it.write(data) }
+                }
+                int status = conn.responseCode
+                if (status < 200 || status >= 300) {
+                    String errMsg = 'Không thể xử lý hồ sơ tranh chấp'
+                    try {
+                        if (conn.errorStream != null) {
+                            Object errJson = new JsonSlurper().parse(conn.errorStream, 'UTF-8')
+                            if (errJson instanceof Map && (errJson.error || errJson.message)) {
+                                errMsg = (errJson.error ?: errJson.message).toString()
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                    throw new ApiException(status >= 400 && status < 500 ? status : 502, errMsg)
+                }
+                Object result = new JsonSlurper().parse(conn.inputStream, 'UTF-8')
+                if (!(result instanceof Map)) throw new ApiException(502, 'Invalid dispute bridge response')
+                return result as Map
+            } catch (ApiException e) {
+                throw e
+            } catch (Exception ignored) {
+                throw new ApiException(502, 'Không thể kết nối dịch vụ tranh chấp')
+            } finally {
+                if (conn != null) conn.disconnect()
+            }
+        }
+
+        if (mode == 'detail') {
+            return getDisputeDetailLocal(profile, id)
+        }
+        if (mode == 'attachment') {
+            return getDisputeAttachmentLocal(profile, id, requestedAudience)
+        }
+        return sendDisputeMessageLocal(profile, id, parsedBody)
+    }
+
+    private static boolean truthy(Object val) {
+        if (val == null) return false
+        if (val instanceof Boolean) return val as boolean
+        if (val instanceof Number) return (val as Number).intValue() > 0
+        String s = val.toString().trim().toLowerCase()
+        return s == 'true' || s == '1' || s == 'yes'
+    }
+
+    private String normalizeDisputeAudience(String raw, boolean allowBoth = false) {
+        String val = raw?.trim()?.toUpperCase()
+        List<String> allowed = allowBoth ? ['CUSTOMER', 'PROVIDER', 'BOTH'] : ['CUSTOMER', 'PROVIDER']
+        if (!(val in allowed)) {
+            throw new ApiException(400, 'Đối tượng luồng hội thoại không hợp lệ')
+        }
+        return val
+    }
+
+    private Map listDisputeThreads(Map profile) {
+        int safePage = Math.max(integerQuery('page', 0), 0)
+        int safeSize = Math.min(Math.max(integerQuery('size', 20), 1), 100)
+        String audienceFilter = query('audience')?.trim()?.toUpperCase()
+        if (audienceFilter && !(audienceFilter in ['CUSTOMER', 'PROVIDER'])) {
+            throw new ApiException(400, 'audience must be CUSTOMER or PROVIDER')
+        }
+        String statusFilter = query('status')?.trim()?.toUpperCase()
+        if (statusFilter && !(statusFilter in ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'REJECTED', 'DISPUTED'])) {
+            throw new ApiException(400, 'Invalid dispute status filter')
+        }
+        boolean unreadOnly = query('unreadOnly')?.trim()?.equalsIgnoreCase('true')
+        String rawQuery = query('q')?.trim()
+        String complaintIdParam = query('complaintId')?.trim()
+        String bookingIdParam = query('bookingId')?.trim()
+
+        String baseCte = '''
+            FROM (
+                SELECT
+                    c.id AS complaint_id,
+                    c.booking_id,
+                    stream.audience,
+                    CASE WHEN stream.audience = 'CUSTOMER' THEN customer.full_name ELSE p.name END AS contact_name,
+                    CASE WHEN stream.audience = 'CUSTOMER' THEN customer.id ELSE p.owner_profile_id END AS contact_profile_id,
+                    CASE WHEN stream.audience = 'CUSTOMER' THEN customer.email ELSE COALESCE(p.email, provider_owner.email) END AS contact_email,
+                    CASE WHEN stream.audience = 'CUSTOMER' THEN customer.phone ELSE COALESCE(p.phone, provider_owner.phone) END AS contact_phone,
+                    customer.full_name AS customer_name,
+                    p.name AS provider_name,
+                    provider_owner.full_name AS provider_owner_name,
+                    b.status AS booking_status,
+                    c.status AS complaint_status,
+                    c.content AS complaint_content,
+                    b.estimated_price,
+                    COALESCE(pd.amount, 0) AS escrow_amount,
+                    pd.status AS escrow_status,
+                    DATE_FORMAT(c.created_at, '%Y-%m-%dT%H:%i:%s') AS complaint_created_at,
+                    c.created_at AS raw_complaint_created_at,
+                    latest.id AS last_message_id,
+                    latest.content AS last_message_content,
+                    latest.sender_role AS last_message_sender_role,
+                    latest.message_type AS last_message_type,
+                    DATE_FORMAT(latest.created_at, '%Y-%m-%dT%H:%i:%s') AS last_message_at,
+                    COALESCE(latest.created_at, c.created_at) AS sort_time,
+                    COALESCE(msg_stats.message_count, 0) AS message_count,
+                    COALESCE(unread_stats.unread_count, 0) AS unread_count,
+                    COALESCE(rs.awaiting_response, 0) AS awaiting_response
+                FROM complaints c
+                JOIN bookings b ON b.id = c.booking_id
+                JOIN user_profiles customer ON customer.id = c.customer_profile_id
+                JOIN providers p ON p.id = c.provider_id
+                LEFT JOIN user_profiles provider_owner ON provider_owner.id = p.owner_profile_id
+                LEFT JOIN payment_deposits pd ON pd.booking_id = b.id
+                CROSS JOIN (
+                    SELECT 'CUSTOMER' AS audience
+                    UNION ALL
+                    SELECT 'PROVIDER' AS audience
+                ) stream
+                LEFT JOIN dispute_messages latest ON latest.id = (
+                    SELECT dm.id FROM dispute_messages dm
+                    WHERE dm.complaint_id = c.id AND dm.audience = stream.audience
+                    ORDER BY dm.id DESC LIMIT 1
+                )
+                LEFT JOIN (
+                    SELECT dm.complaint_id, dm.audience, COUNT(*) AS message_count
+                    FROM dispute_messages dm
+                    GROUP BY dm.complaint_id, dm.audience
+                ) msg_stats ON msg_stats.complaint_id = c.id AND msg_stats.audience = stream.audience
+                LEFT JOIN (
+                    SELECT dm.complaint_id, dm.audience, COUNT(*) AS unread_count
+                    FROM dispute_messages dm
+                    JOIN notifications n
+                      ON n.recipient_profile_id = ?
+                     AND n.reference_type = 'COMPLAINT'
+                     AND n.reference_id = dm.complaint_id
+                     AND n.dedupe_key = CONCAT('dispute-message:', dm.id)
+                     AND n.is_read = 0
+                    WHERE dm.sender_role <> 'ADMIN'
+                    GROUP BY dm.complaint_id, dm.audience
+                ) unread_stats ON unread_stats.complaint_id = c.id AND unread_stats.audience = stream.audience
+                LEFT JOIN dispute_response_state rs ON rs.complaint_id = c.id AND rs.audience = stream.audience
+            ) t
+        '''
+
+        List where = ['1=1']
+        List filterArgs = []
+        if (audienceFilter) {
+            where << 't.audience = ?'
+            filterArgs << audienceFilter
+        }
+        if (statusFilter) {
+            if (statusFilter == 'DISPUTED') {
+                where << "t.booking_status = 'DISPUTED'"
+            } else {
+                where << 't.complaint_status = ?'
+                filterArgs << statusFilter
+            }
+        }
+        if (unreadOnly) {
+            where << 't.unread_count > 0'
+        }
+        if (complaintIdParam) {
+            where << 't.complaint_id = ?'
+            filterArgs << asLong(complaintIdParam, 'complaintId')
+        }
+        if (bookingIdParam) {
+            where << 't.booking_id = ?'
+            filterArgs << asLong(bookingIdParam, 'bookingId')
+        }
+        if (rawQuery) {
+            String cleanedId = rawQuery.startsWith('#') ? rawQuery.substring(1).trim() : rawQuery
+            String likeTerm = '%' + rawQuery.toLowerCase() + '%'
+            if (cleanedId.isNumber()) {
+                Long numId = cleanedId as Long
+                where << '(LOWER(t.contact_name) LIKE ? OR t.booking_id = ? OR t.complaint_id = ? OR CAST(t.booking_id AS CHAR) LIKE ? OR CAST(t.complaint_id AS CHAR) LIKE ?)'
+                filterArgs.addAll([likeTerm, numId, numId, '%' + cleanedId + '%', '%' + cleanedId + '%'])
+            } else {
+                where << '(LOWER(t.contact_name) LIKE ? OR CAST(t.booking_id AS CHAR) LIKE ? OR CAST(t.complaint_id AS CHAR) LIKE ?)'
+                filterArgs.addAll([likeTerm, likeTerm, likeTerm])
+            }
+        }
+
+        String whereClause = ' WHERE ' + where.join(' AND ')
+        List countArgs = [profile.id] + filterArgs
+        Long total = (sql.firstRow('SELECT COUNT(*) AS total ' + baseCte + whereClause, countArgs)?.total ?: 0L) as Long
+
+        List queryArgs = [profile.id] + filterArgs + [safeSize, safePage * safeSize]
+        List rows = sql.rows('''
+            SELECT
+                CONCAT(t.complaint_id, ':', t.audience) AS threadKey,
+                t.complaint_id AS complaintId,
+                t.booking_id AS bookingId,
+                t.audience,
+                t.audience AS contactRole,
+                t.contact_name AS contactName,
+                t.contact_profile_id AS contactProfileId,
+                t.contact_email AS contactEmail,
+                t.contact_phone AS contactPhone,
+                t.customer_name AS customerName,
+                t.provider_name AS providerName,
+                t.provider_owner_name AS providerOwnerName,
+                t.booking_status AS bookingStatus,
+                t.complaint_status AS complaintStatus,
+                t.escrow_amount AS escrowAmount,
+                t.escrow_status AS escrowStatus,
+                t.estimated_price AS estimatedPrice,
+                t.last_message_id AS lastMessageId,
+                t.last_message_content AS lastMessageContent,
+                t.last_message_sender_role AS lastMessageSenderRole,
+                t.last_message_type AS lastMessageType,
+                t.last_message_at AS lastMessageAt,
+                t.complaint_created_at AS createdAt,
+                t.message_count AS messageCount,
+                t.unread_count AS unreadCount,
+                t.awaiting_response AS awaitingResponse
+        ''' + baseCte + whereClause + ' ORDER BY t.sort_time DESC, t.complaint_id DESC, FIELD(t.audience, \'CUSTOMER\', \'PROVIDER\') ASC LIMIT ? OFFSET ?', queryArgs)
+
+        Map summary = sql.firstRow('''
+            SELECT
+                COUNT(*) AS totalThreads,
+                COALESCE(SUM(t.audience = 'CUSTOMER'), 0) AS customerThreads,
+                COALESCE(SUM(t.audience = 'PROVIDER'), 0) AS providerThreads,
+                COALESCE(SUM(t.unread_count > 0), 0) AS unreadThreads,
+                COALESCE(SUM(t.unread_count), 0) AS totalUnreadMessages,
+                COALESCE(SUM(t.complaint_status IN ('OPEN', 'IN_PROGRESS')), 0) AS openThreads
+        ''' + baseCte, [profile.id]) ?: [:]
+
+        return [
+                items        : rows.collect { Map r ->
+                    Map out = new LinkedHashMap(r)
+                    out.awaitingResponse = truthy(out.get('awaitingResponse'))
+                    out.unreadCount = ((out.get('unreadCount') ?: 0) as Number).longValue()
+                    out.messageCount = ((out.get('messageCount') ?: 0) as Number).longValue()
+                    out
+                },
+                page         : safePage,
+                size         : safeSize,
+                totalElements: total,
+                totalPages   : total ? Math.ceil((total as double) / safeSize) as long : 0L,
+                summary      : [
+                        totalThreads       : (summary.totalThreads ?: 0) as long,
+                        customerThreads    : (summary.customerThreads ?: 0) as long,
+                        providerThreads    : (summary.providerThreads ?: 0) as long,
+                        unreadThreads      : (summary.unreadThreads ?: 0) as long,
+                        totalUnreadMessages: (summary.totalUnreadMessages ?: 0) as long,
+                        openThreads        : (summary.openThreads ?: 0) as long
+                ]
+        ]
+    }
+
+    private Map loadDisputeHeader(Long complaintId) {
+        Map row = sql.firstRow('''
+            SELECT
+                c.id AS complaint_id,
+                c.booking_id,
+                c.customer_profile_id,
+                c.provider_id,
+                c.content,
+                c.status AS complaint_status,
+                c.admin_response,
+                DATE_FORMAT(c.created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(c.resolved_at, '%Y-%m-%dT%H:%i:%s') AS resolved_at,
+                b.status AS booking_status,
+                b.estimated_price,
+                customer.full_name AS customer_name,
+                customer.email AS customer_email,
+                customer.phone AS customer_phone,
+                p.name AS provider_name,
+                p.owner_profile_id AS provider_profile_id,
+                COALESCE(p.email, provider_owner.email) AS provider_email,
+                COALESCE(p.phone, provider_owner.phone) AS provider_phone,
+                provider_owner.full_name AS provider_owner_name,
+                COALESCE(pd.amount, 0) AS escrow_amount,
+                pd.status AS escrow_status
+            FROM complaints c
+            JOIN bookings b ON b.id = c.booking_id
+            JOIN user_profiles customer ON customer.id = c.customer_profile_id
+            JOIN providers p ON p.id = c.provider_id
+            LEFT JOIN user_profiles provider_owner ON provider_owner.id = p.owner_profile_id
+            LEFT JOIN payment_deposits pd ON pd.booking_id = b.id
+            WHERE c.id = ?
+        ''', [complaintId])
+        if (row == null) {
+            throw new ApiException(404, 'Không tìm thấy hồ sơ tranh chấp')
+        }
+        return new LinkedHashMap(row)
+    }
+
+    private Map getDisputeThread(Map profile) {
+        String audience = normalizeDisputeAudience(query('audience'), false)
+        Long complaintId = null
+        String idParam = query('id')?.trim()
+        String bookingIdParam = query('bookingId')?.trim()
+        if (idParam) {
+            complaintId = asLong(idParam, 'id')
+        } else if (bookingIdParam) {
+            Long bookingId = asLong(bookingIdParam, 'bookingId')
+            Map latestComplaint = sql.firstRow('SELECT id FROM complaints WHERE booking_id = ? ORDER BY id DESC LIMIT 1', [bookingId])
+            if (latestComplaint == null) {
+                throw new ApiException(404, 'Booking #' + bookingId + ' hiện chưa có hồ sơ tranh chấp')
+            }
+            complaintId = latestComplaint.id as Long
+        } else {
+            throw new ApiException(400, 'Cần cung cấp mã tranh chấp hoặc mã booking')
+        }
+
+        Map c = loadDisputeHeader(complaintId)
+        List messages = sql.rows('''
+            SELECT
+                m.id,
+                m.sender_profile_id AS senderProfileId,
+                m.sender_role AS senderRole,
+                u.full_name AS senderName,
+                m.audience,
+                m.message_type AS messageType,
+                m.content,
+                DATE_FORMAT(m.created_at, '%Y-%m-%dT%H:%i:%s') AS createdAt
+            FROM dispute_messages m
+            LEFT JOIN user_profiles u ON u.id = m.sender_profile_id
+            WHERE m.complaint_id = ? AND m.audience = ?
+            ORDER BY m.id ASC
+        ''', [complaintId, audience])
+
+        messages.each { Map m ->
+            m.attachments = sql.rows('''
+                SELECT id, filename, media_type AS mediaType, byte_size AS byteSize
+                FROM dispute_attachments
+                WHERE message_id = ?
+                ORDER BY id ASC
+            ''', [m.id])
+        }
+
+        Map rs = sql.firstRow('SELECT awaiting_response FROM dispute_response_state WHERE complaint_id = ? AND audience = ?', [complaintId, audience])
+        Long unreadCount = (sql.firstRow('''
+            SELECT COUNT(*) AS cnt
+            FROM dispute_messages dm
+            JOIN notifications n
+              ON n.recipient_profile_id = ?
+             AND n.reference_type = 'COMPLAINT'
+             AND n.reference_id = dm.complaint_id
+             AND n.dedupe_key = CONCAT('dispute-message:', dm.id)
+             AND n.is_read = 0
+            WHERE dm.complaint_id = ? AND dm.audience = ? AND dm.sender_role <> 'ADMIN'
+        ''', [profile.id, complaintId, audience])?.cnt ?: 0L) as Long
+
+        recordConversationAudit(profile.id as Long, 'DISPUTE_EVIDENCE_VIEWED', 'COMPLAINT', complaintId, "audience=${audience}")
+
+        boolean isCustomer = audience == 'CUSTOMER'
+        return [
+                threadKey        : "${complaintId}:${audience}",
+                id               : complaintId,
+                complaintId      : complaintId,
+                bookingId        : c['booking_id'],
+                audience         : audience,
+                contactRole      : audience,
+                contactName      : isCustomer ? c['customer_name'] : c['provider_name'],
+                contactProfileId : isCustomer ? c['customer_profile_id'] : c['provider_profile_id'],
+                contactEmail     : isCustomer ? c['customer_email'] : c['provider_email'],
+                contactPhone     : isCustomer ? c['customer_phone'] : c['provider_phone'],
+                customerName     : c['customer_name'],
+                providerName     : c['provider_name'],
+                providerOwnerName: c['provider_owner_name'],
+                bookingStatus    : c['booking_status'],
+                status           : c['complaint_status'],
+                complaintStatus  : c['complaint_status'],
+                escrowAmount     : c['escrow_amount'],
+                escrowStatus     : c['escrow_status'],
+                estimatedPrice   : c['estimated_price'],
+                content          : c['content'],
+                adminResponse    : c['admin_response'],
+                createdAt        : c['created_at'],
+                resolvedAt       : c['resolved_at'],
+                awaitingResponse : rs != null && truthy(rs.get('awaiting_response')),
+                unreadCount      : unreadCount,
+                messages         : messages
+        ]
+    }
+
+    private Map markDisputeThreadRead(Map profile) {
+        Long complaintId = asLong(query('id'), 'id')
+        Map body = requestBody()
+        String audience = normalizeDisputeAudience((body.audience ?: query('audience'))?.toString(), false)
+        loadDisputeHeader(complaintId)
+        int updated = sql.executeUpdate('''
+            UPDATE notifications n
+            JOIN dispute_messages dm
+              ON n.reference_type = 'COMPLAINT'
+             AND n.reference_id = dm.complaint_id
+             AND n.dedupe_key = CONCAT('dispute-message:', dm.id)
+            SET n.is_read = 1, n.read_at = CURRENT_TIMESTAMP
+            WHERE n.recipient_profile_id = ?
+              AND n.is_read = 0
+              AND dm.complaint_id = ?
+              AND dm.audience = ?
+              AND dm.sender_role <> 'ADMIN'
+        ''', [profile.id, complaintId, audience])
+        return [
+                success        : true,
+                complaintId    : complaintId,
+                audience       : audience,
+                markedReadCount: updated,
+                unreadCount    : 0L
+        ]
+    }
+
+    private Map getDisputeDetailLocal(Map profile, Long complaintId) {
+        Map c = loadDisputeHeader(complaintId)
+        List messages = sql.rows('''
+            SELECT
+                m.id,
+                m.sender_profile_id AS senderProfileId,
+                m.sender_role AS senderRole,
+                u.full_name AS senderName,
+                m.audience,
+                m.message_type AS messageType,
+                m.content,
+                DATE_FORMAT(m.created_at, '%Y-%m-%dT%H:%i:%s') AS createdAt
+            FROM dispute_messages m
+            LEFT JOIN user_profiles u ON u.id = m.sender_profile_id
+            WHERE m.complaint_id = ?
+            ORDER BY m.id ASC
+        ''', [complaintId])
+        messages.each { Map m ->
+            m.attachments = sql.rows('''
+                SELECT id, filename, media_type AS mediaType, byte_size AS byteSize
+                FROM dispute_attachments
+                WHERE message_id = ?
+                ORDER BY id ASC
+            ''', [m.id])
+        }
+        List states = sql.rows('''
+            SELECT audience, awaiting_response AS awaitingResponse
+            FROM dispute_response_state
+            WHERE complaint_id = ?
+        ''', [complaintId]).collect { Map s ->
+            [audience: s.get('audience'), awaitingResponse: truthy(s.get('awaitingResponse'))]
+        }
+        recordConversationAudit(profile.id as Long, 'DISPUTE_EVIDENCE_VIEWED', 'COMPLAINT', complaintId, 'mode=detail')
+        return [
+                id            : complaintId,
+                bookingId     : c.booking_id,
+                status        : c.complaint_status,
+                createdAt     : c.created_at,
+                content       : c.content,
+                messages      : messages,
+                responseStates: states
+        ]
+    }
+
+    private void verifyDisputeAttachmentAudience(Long attachmentId, String expectedAudience) {
+        String normalized = normalizeDisputeAudience(expectedAudience, false)
+        Map row = sql.firstRow('''
+            SELECT m.audience
+            FROM dispute_attachments a
+            JOIN dispute_messages m ON m.id = a.message_id
+            WHERE a.id = ?
+        ''', [attachmentId])
+        if (row == null) throw new ApiException(404, 'Không tìm thấy tệp')
+        if (row.audience?.toString()?.toUpperCase() != normalized) {
+            throw new ApiException(403, 'Tệp đính kèm không thuộc luồng hội thoại này')
+        }
+    }
+
+    private Map getDisputeAttachmentLocal(Map profile, Long attachmentId, String expectedAudience = null) {
+        Map row = sql.firstRow('''
+            SELECT a.filename, a.media_type, a.content, m.audience, m.complaint_id
+            FROM dispute_attachments a
+            JOIN dispute_messages m ON m.id = a.message_id
+            WHERE a.id = ?
+        ''', [attachmentId])
+        if (row == null) throw new ApiException(404, 'Không tìm thấy tệp')
+        loadDisputeHeader(row.complaint_id as Long)
+        if (expectedAudience) {
+            String normalized = normalizeDisputeAudience(expectedAudience, false)
+            if (row.audience?.toString()?.toUpperCase() != normalized) {
+                throw new ApiException(403, 'Tệp đính kèm không thuộc luồng hội thoại này')
+            }
+        }
+        recordConversationAudit(profile.id as Long, 'DISPUTE_ATTACHMENT_VIEWED', 'DISPUTE_ATTACHMENT', attachmentId, "complaintId=${row.complaint_id}")
+        byte[] bytes = row.content as byte[]
+        return [
+                filename : String.valueOf(row.filename),
+                mediaType: String.valueOf(row.media_type),
+                data     : Base64.encoder.encodeToString(bytes)
+        ]
+    }
+
+    private Map sendDisputeMessageLocal(Map profile, Long complaintId, Map body) {
+        Map c = loadDisputeHeader(complaintId)
+        String complaintStatus = String.valueOf(c.complaint_status ?: '').toUpperCase()
+        if (!(complaintStatus in ['OPEN', 'IN_PROGRESS'])) {
+            throw new ApiException(409, 'Hồ sơ đã đóng')
+        }
+        String content = body.content == null ? '' : body.content.toString().trim()
+        String key = body.clientMessageId == null ? '' : body.clientMessageId.toString().trim()
+        if (!content || content.length() > 5000 || !key || key.length() > 80) {
+            throw new ApiException(400, 'Nội dung hoặc mã gửi không hợp lệ')
+        }
+        String type = (body.messageType == null ? 'MESSAGE' : body.messageType.toString().trim()).toUpperCase()
+        if (!(type in ['MESSAGE', 'REQUEST'])) {
+            throw new ApiException(400, 'Loại tin không hợp lệ')
+        }
+        String target = normalizeDisputeAudience(body.audience?.toString(), true)
+        List<Map> files = parseDisputeAttachmentFiles(body.attachments)
+        String filesDigestStr = files.collect { Map f ->
+            "${f.filename}:${sha256Hex(Base64.encoder.encodeToString(f.bytes as byte[]))};"
+        }.join('')
+        String digest = sha256Hex("${content}\n${type}\n${target}\n${filesDigestStr}")
+        List<String> targets = target == 'BOTH' ? ['CUSTOMER', 'PROVIDER'] : [target]
+
+        Map txResult = [:]
+        sql.withTransaction {
+            List<Long> ids = []
+            boolean replay = true
+            for (String recipient : targets) {
+                Map existing = sql.firstRow('''
+                    SELECT id, payload_hash
+                    FROM dispute_messages
+                    WHERE complaint_id = ? AND sender_profile_id = ? AND client_message_id = ? AND audience = ?
+                ''', [complaintId, profile.id, key, recipient])
+                if (existing != null) {
+                    if (String.valueOf(existing.payload_hash) != digest) {
+                        throw new ApiException(409, 'Mã gửi đã được sử dụng cho nội dung khác')
+                    }
+                    ids << (existing.id as Long)
+                    continue
+                }
+                List inserted
+                try {
+                    inserted = sql.executeInsert('''
+                        INSERT INTO dispute_messages
+                            (complaint_id, sender_profile_id, sender_role, audience, message_type, content, client_message_id, payload_hash)
+                        VALUES (?, ?, 'ADMIN', ?, ?, ?, ?, ?)
+                    ''', [complaintId, profile.id, recipient, type, content, key, digest])
+                } catch (java.sql.SQLIntegrityConstraintViolationException ignored) {
+                    throw new ApiException(409, 'Tin nhắn đang được xử lý, vui lòng thử lại')
+                }
+                Long mid = inserted[0][0] as Long
+                ids << mid
+                replay = false
+                for (Map f : files) {
+                    byte[] rawBytes = f.bytes as byte[]
+                    sql.executeInsert('''
+                        INSERT INTO dispute_attachments (message_id, filename, media_type, byte_size, content)
+                        VALUES (?, ?, ?, ?, ?)
+                    ''', [mid, f.filename, f.mediaType, rawBytes.length, rawBytes])
+                }
+                boolean awaiting = (type == 'REQUEST')
+                sql.executeUpdate('''
+                    INSERT INTO dispute_response_state (complaint_id, audience, awaiting_response)
+                    VALUES (?, ?, ?)
+                    ON DUPLICATE KEY UPDATE awaiting_response = VALUES(awaiting_response)
+                ''', [complaintId, recipient, awaiting ? 1 : 0])
+
+                Long recipientProfileId = (recipient == 'CUSTOMER' ? c.customer_profile_id : c.provider_profile_id) as Long
+                if (recipientProfileId != null) {
+                    String dedupeKey = "dispute-message:${mid}"
+                    if (sql.firstRow('SELECT id FROM notifications WHERE recipient_profile_id = ? AND dedupe_key = ?', [recipientProfileId, dedupeKey]) == null) {
+                        sql.executeInsert('''
+                            INSERT INTO notifications (recipient_profile_id, title, content, notification_type, reference_type, reference_id, dedupe_key)
+                            VALUES (?, 'Cập nhật tranh chấp', 'Admin đã gửi cập nhật về hồ sơ tranh chấp.', 'DISPUTE', 'COMPLAINT', ?, ?)
+                        ''', [recipientProfileId, complaintId, dedupeKey])
+                    }
+                }
+                recordConversationAudit(profile.id as Long, 'DISPUTE_MESSAGE_SENT', 'COMPLAINT', complaintId,
+                        "messageId=${mid};audience=${recipient};type=${type}")
+            }
+            txResult = [ids: ids, idempotent: replay]
+        }
+        return txResult
+    }
+
+    private List<Map> parseDisputeAttachmentFiles(Object value) {
+        if (value == null) return []
+        if (!(value instanceof List) || (value as List).size() > 3) {
+            throw new ApiException(400, 'Tối đa 3 tệp mỗi tin nhắn')
+        }
+        int maxFileBytes = 2 * 1024 * 1024
+        List<Map> result = []
+        for (Object item : (value as List)) {
+            if (!(item instanceof Map)) throw new ApiException(400, 'Tệp không hợp lệ')
+            Map m = item as Map
+            String name = m.filename == null ? '' : m.filename.toString().trim()
+            String encoded = m.data == null ? '' : m.data.toString().trim()
+            if (!name || name.length() > 200 || name.contains('/') || name.contains('\\') ||
+                    name.chars().anyMatch { int ch -> Character.isISOControl(ch) } ||
+                    encoded.length() > (((maxFileBytes + 2) / 3) as int) * 4) {
+                throw new ApiException(400, 'Tên hoặc kích thước tệp không hợp lệ')
+            }
+            byte[] bytes
+            try {
+                bytes = Base64.decoder.decode(encoded)
+            } catch (IllegalArgumentException ignored) {
+                throw new ApiException(400, 'Dữ liệu tệp không hợp lệ')
+            }
+            if (bytes.length == 0 || bytes.length > maxFileBytes) {
+                throw new ApiException(400, 'Tệp vượt giới hạn 2 MiB')
+            }
+            String mime = detectDisputeMime(bytes)
+            result << [filename: name, mediaType: mime, bytes: bytes]
+        }
+        return result
+    }
+
+    private String detectDisputeMime(byte[] b) {
+        if (b.length >= 8 &&
+                b[0] == (byte) 0x89 && b[1] == (byte) 0x50 && b[2] == (byte) 0x4E && b[3] == (byte) 0x47 &&
+                b[4] == (byte) 0x0D && b[5] == (byte) 0x0A && b[6] == (byte) 0x1A && b[7] == (byte) 0x0A) {
+            return validateDisputeImage(b, 'image/png')
+        }
+        if (b.length >= 4 &&
+                b[0] == (byte) 0xFF && b[1] == (byte) 0xD8 && b[2] == (byte) 0xFF &&
+                b[b.length - 2] == (byte) 0xFF && b[b.length - 1] == (byte) 0xD9) {
+            return validateDisputeImage(b, 'image/jpeg')
+        }
+        if (b.length >= 10 &&
+                new String(b, 0, 5, java.nio.charset.StandardCharsets.US_ASCII) == '%PDF-' &&
+                new String(b, Math.max(0, b.length - 1024), Math.min(b.length, 1024), java.nio.charset.StandardCharsets.ISO_8859_1).contains('%%EOF')) {
+            return 'application/pdf'
+        }
+        throw new ApiException(400, 'Chỉ chấp nhận PNG, JPEG hoặc PDF hợp lệ')
+    }
+
+    private String validateDisputeImage(byte[] bytes, String mime) {
+        def input = null
+        try {
+            input = javax.imageio.ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))
+            def readers = javax.imageio.ImageIO.getImageReaders(input)
+            if (!readers.hasNext()) throw new ApiException(400, 'Ảnh không hợp lệ')
+            def reader = readers.next()
+            try {
+                reader.setInput(input, true, true)
+                int w = reader.getWidth(0)
+                int h = reader.getHeight(0)
+                if (w <= 0 || h <= 0 || ((w as long) * (h as long)) > 25000000L) {
+                    throw new ApiException(400, 'Kích thước ảnh không hợp lệ')
+                }
+                if (reader.read(0) == null) throw new ApiException(400, 'Ảnh không hợp lệ')
+            } finally {
+                reader.dispose()
+            }
+            return mime
+        } catch (ApiException e) {
+            throw e
+        } catch (Exception ignored) {
+            throw new ApiException(400, 'Ảnh không hợp lệ')
+        } finally {
+            if (input != null) {
+                try { input.close() } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private String sha256Hex(String value) {
+        byte[] digest = java.security.MessageDigest.getInstance('SHA-256')
+                .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        return digest.encodeHex().toString()
     }
 
     /**
@@ -1413,9 +2084,12 @@ class PawcareService {
          * than selecting an arbitrary administrator profile.
          */
         if (profile == null && hasBonitaAdministratorProfile()) {
-            profile = sql.firstRow(
-                    "SELECT * FROM user_profiles WHERE bonita_user_id = 10003 AND role_code = 'ADMIN' AND is_active = 1"
-            )
+            profile = sql.firstRow('''
+                SELECT * FROM user_profiles
+                WHERE role_code = 'ADMIN' AND is_active = 1
+                ORDER BY (bonita_user_id = 10003) DESC, (email = 'admin.demo@pawcare.local') DESC, id ASC
+                LIMIT 1
+            ''')
         }
 
         if (profile == null && failWhenMissing) {
@@ -1433,7 +2107,25 @@ class PawcareService {
     }
 
     private boolean hasBonitaAdministratorProfile() {
-        return (context.apiSession.profiles ?: []).contains('Administrator')
+        try {
+            Long uid = currentBonitaUserId()
+            if (uid != null && uid > 0 && context?.apiClient?.identityAPI != null) {
+                def memberships = context.apiClient.identityAPI.getUserMemberships(
+                        uid, 0, 100, org.bonitasoft.engine.identity.UserMembershipCriterion.ROLE_NAME_ASC
+                ) ?: []
+                boolean hasNonAdminPawCareRole = memberships.any { m ->
+                    (m?.roleName ?: '') in ['Customer', 'Provider']
+                }
+                if (hasNonAdminPawCareRole) return false
+                return memberships.any { m -> m?.roleName == 'Administrator' }
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (context?.apiClient == null && context?.apiSession?.hasProperty('profiles')) {
+                return (context.apiSession.profiles ?: []).contains('Administrator')
+            }
+        } catch (Exception ignored) {}
+        return false
     }
 
     private Map requireProfile(Map profile) {

@@ -1,0 +1,454 @@
+<div class="pc-page">
+  <header class="pc-page-head">
+    <div class="pc-page-head-main">
+      <div class="pc-eyebrow">PAWCARE · TRUNG TÂM HỖ TRỢ TRANH CHẤP</div>
+      <h1 class="pc-page-title">Trò chuyện hỗ trợ tranh chấp</h1>
+      <p class="pc-page-desc">Quản lý độc lập hai luồng trao đổi riêng tư Customer ↔ Admin và Provider ↔ Admin theo từng hồ sơ tranh chấp Booking.</p>
+    </div>
+    <div class="pc-page-actions">
+      <span class="pc-badge pc-badge--info" ng-if="ctrl.summary.totalUnreadMessages > 0">
+        <span class="pc-badge-dot"></span>{{ctrl.summary.totalUnreadMessages}} tin chưa đọc
+      </span>
+      <button type="button" class="pc-btn" ng-click="ctrl.refreshAll()" ng-disabled="ctrl.inboxLoading || ctrl.threadLoading">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" ng-style="(ctrl.inboxLoading || ctrl.threadLoading) ? {'animation':'pc-spin 0.7s linear infinite'} : {}"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span>{{(ctrl.inboxLoading || ctrl.threadLoading) ? 'Đang đồng bộ…' : 'Làm mới'}}</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="pc-support-shell" ng-class="{'has-mobile-thread': ctrl.mobileThreadOpen}">
+    <!-- LEFT PANE: CONVERSATION INBOX -->
+    <aside class="pc-support-inbox" aria-label="Danh sách hội thoại tranh chấp">
+      <div class="pc-support-inbox-head">
+        <div class="pc-search-box">
+          <span class="pc-search-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </span>
+          <input type="text"
+                 class="pc-input"
+                 ng-model="ctrl.query"
+                 ng-change="ctrl.onSearchChange()"
+                 placeholder="Tìm tên liên hệ, #Booking, #Tranh chấp…">
+          <button type="button" class="pc-search-clear" ng-if="ctrl.query" ng-click="ctrl.clearSearch()" aria-label="Xóa tìm kiếm">×</button>
+        </div>
+
+        <div class="pc-pills">
+          <button type="button"
+                  class="pc-pill"
+                  ng-class="{'is-active': ctrl.audienceFilter === '' && !ctrl.unreadOnly}"
+                  ng-click="ctrl.setAudienceTab('', false)">
+            <span>Tất cả</span>
+            <span class="pc-pill-count">{{ctrl.summary.totalThreads || 0}}</span>
+          </button>
+          <button type="button"
+                  class="pc-pill"
+                  ng-class="{'is-active': ctrl.audienceFilter === 'CUSTOMER' && !ctrl.unreadOnly}"
+                  ng-click="ctrl.setAudienceTab('CUSTOMER', false)">
+            <span>Customer</span>
+            <span class="pc-pill-count">{{ctrl.summary.customerThreads || 0}}</span>
+          </button>
+          <button type="button"
+                  class="pc-pill"
+                  ng-class="{'is-active': ctrl.audienceFilter === 'PROVIDER' && !ctrl.unreadOnly}"
+                  ng-click="ctrl.setAudienceTab('PROVIDER', false)">
+            <span>Provider</span>
+            <span class="pc-pill-count">{{ctrl.summary.providerThreads || 0}}</span>
+          </button>
+          <button type="button"
+                  class="pc-pill"
+                  ng-class="{'is-active': ctrl.unreadOnly}"
+                  ng-click="ctrl.setAudienceTab(ctrl.audienceFilter, !ctrl.unreadOnly)">
+            <span>Chưa đọc</span>
+            <span class="pc-pill-count">{{ctrl.summary.unreadThreads || 0}}</span>
+          </button>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px;">
+          <select class="pc-select pc-select--sm"
+                  style="flex:1;min-width:0;"
+                  aria-label="Lọc theo trạng thái tranh chấp"
+                  ng-model="ctrl.statusFilter"
+                  ng-change="ctrl.loadThreads(0, {keepSelection:true})">
+            <option value="">Mọi trạng thái tranh chấp</option>
+            <option value="DISPUTED">Booking đang DISPUTED</option>
+            <option value="OPEN">Tranh chấp đang mở (OPEN)</option>
+            <option value="IN_PROGRESS">Đang xử lý (IN_PROGRESS)</option>
+            <option value="RESOLVED">Đã giải quyết (RESOLVED)</option>
+            <option value="REJECTED">Đã từ chối (REJECTED)</option>
+          </select>
+          <button type="button"
+                  class="pc-btn pc-btn--sm"
+                  ng-if="ctrl.hasActiveFilters()"
+                  ng-click="ctrl.resetFilters()">
+            Xóa lọc
+          </button>
+        </div>
+      </div>
+
+      <!-- Inbox Error -->
+      <div style="padding:12px 14px 0;" ng-if="ctrl.inboxError">
+        <div class="pc-alert pc-alert--error" style="margin-bottom:0;flex-wrap:wrap;">
+          <span style="flex:1;min-width:160px;">{{ctrl.inboxError}}</span>
+          <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.loadThreads(ctrl.page, {keepSelection:true})">Thử lại</button>
+        </div>
+      </div>
+
+      <!-- Inbox Loading -->
+      <div class="pc-loading" ng-if="ctrl.inboxLoading && ctrl.threads.length === 0">
+        <span class="pc-spinner"></span>
+        <span>Đang tải danh sách hội thoại…</span>
+      </div>
+
+      <!-- Thread List -->
+      <div class="pc-support-thread-list" ng-if="ctrl.threads.length > 0">
+        <button type="button"
+                class="pc-support-thread-item"
+                ng-repeat="t in ctrl.threads track by t.threadKey"
+                ng-class="{'is-active': ctrl.selectedKey === t.threadKey, 'is-unread': t.unreadCount > 0}"
+                ng-click="ctrl.selectThread(t)">
+          <div class="pc-support-thread-top">
+            <div class="pc-support-contact-wrap">
+              <span ng-class="ctrl.roleBadgeClass(t.audience)" style="padding:2px 8px;font-size:11px;">
+                {{ctrl.roleShort(t.audience)}}
+              </span>
+              <span class="pc-support-contact-name" title="{{t.contactName}}">{{t.contactName || '—'}}</span>
+            </div>
+            <span class="pc-support-time">{{ctrl.formatDateTime(t.lastMessageAt || t.createdAt)}}</span>
+          </div>
+
+          <div class="pc-support-meta-row">
+            <span class="pc-support-codes">
+              <span>Booking #{{t.bookingId}}</span>
+              <span>·</span>
+              <span>Tranh chấp #{{t.complaintId}}</span>
+            </span>
+            <span ng-class="ctrl.statusClass(t.complaintStatus)" style="padding:1px 8px;font-size:11px;">
+              <span class="pc-badge-dot"></span>{{ctrl.statusLabel(t.complaintStatus)}}
+            </span>
+          </div>
+
+          <div class="pc-support-preview-row">
+            <span class="pc-support-preview">{{ctrl.previewSnippet(t)}}</span>
+            <span class="pc-badge pc-badge--warning" style="padding:1px 7px;font-size:10.5px;" ng-if="t.awaitingResponse && !t.unreadCount">Chờ phản hồi</span>
+            <span class="pc-support-unread-pill" ng-if="t.unreadCount > 0" title="{{t.unreadCount}} tin nhắn chưa đọc">
+              {{t.unreadCount > 99 ? '99+' : t.unreadCount}}
+            </span>
+          </div>
+        </button>
+      </div>
+
+      <!-- Inbox Empty State -->
+      <div class="pc-empty" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;" ng-if="!ctrl.inboxLoading && !ctrl.inboxError && ctrl.threads.length === 0">
+        <div class="pc-empty-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </div>
+        <p class="pc-empty-title">{{ctrl.hasActiveFilters() ? 'Không tìm thấy hội thoại phù hợp' : 'Chưa có hội thoại tranh chấp'}}</p>
+        <p class="pc-empty-desc">
+          {{ctrl.hasActiveFilters() ? 'Thử thay đổi từ khóa tìm kiếm hoặc bộ lọc đối tượng để xem các luồng trao đổi khác.' : 'Các luồng trao đổi Customer ↔ Admin và Provider ↔ Admin sẽ tự động xuất hiện ngay khi phát sinh hồ sơ tranh chấp.'}}
+        </p>
+        <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.hasActiveFilters()" ng-click="ctrl.resetFilters()">Xóa bộ lọc</button>
+      </div>
+
+      <!-- Inbox Pagination Footer -->
+      <div class="pc-support-inbox-foot" ng-if="ctrl.totalElements > 0">
+        <span>Tổng {{ctrl.totalElements}} luồng · Trang {{ctrl.page + 1}}/{{ctrl.totalPages || 1}}</span>
+        <div style="display:flex;gap:6px;" ng-if="ctrl.totalPages > 1">
+          <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.prevPage()" ng-disabled="ctrl.page === 0 || ctrl.inboxLoading">← Trước</button>
+          <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.nextPage()" ng-disabled="ctrl.page + 1 >= ctrl.totalPages || ctrl.inboxLoading">Sau →</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT PANE: ACTIVE CONVERSATION WORKSPACE -->
+    <section class="pc-support-main" aria-label="Khung hội thoại chi tiết">
+      <!-- No Conversation Selected -->
+      <div class="pc-empty" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;" ng-if="!ctrl.thread && !ctrl.threadLoading && !ctrl.threadError">
+        <div class="pc-empty-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="9" x2="15" y1="10" y2="10"/><line x1="9" x2="13" y1="14" y2="14"/></svg>
+        </div>
+        <p class="pc-empty-title">Chọn một hội thoại để bắt đầu làm việc</p>
+        <p class="pc-empty-desc">Mỗi tranh chấp có hai luồng độc lập: một luồng riêng với Customer và một luồng riêng với Provider. Tin nhắn hai bên tuyệt đối không trộn lẫn.</p>
+      </div>
+
+      <!-- Thread Loading -->
+      <div class="pc-loading" style="flex:1;" ng-if="ctrl.threadLoading && !ctrl.thread">
+        <span class="pc-spinner"></span>
+        <span>Đang tải nội dung hội thoại…</span>
+      </div>
+
+      <!-- Thread Error -->
+      <div style="padding:24px;" ng-if="ctrl.threadError && !ctrl.thread">
+        <button type="button" class="pc-btn pc-btn--sm pc-support-mobile-back" style="margin-bottom:12px;" ng-click="ctrl.backToInboxMobile()">← Danh sách hội thoại</button>
+        <div class="pc-alert pc-alert--error" style="margin-bottom:0;flex-wrap:wrap;">
+          <div style="flex:1;min-width:220px;">
+            <strong>Không thể mở hội thoại:</strong> {{ctrl.threadError}}
+          </div>
+          <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.retryActiveThread()">Thử lại</button>
+        </div>
+      </div>
+
+      <!-- Loaded Thread -->
+      <div style="display:flex;flex-direction:column;flex:1;min-height:0;" ng-if="ctrl.thread">
+        <!-- Conversation Header -->
+        <div class="pc-support-head">
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <button type="button" class="pc-btn pc-btn--sm pc-support-mobile-back" ng-click="ctrl.backToInboxMobile()">
+                ← Danh sách
+              </button>
+              <span ng-class="ctrl.roleBadgeClass(ctrl.thread.audience)">
+                <span class="pc-badge-dot"></span>{{ctrl.roleDisplay(ctrl.thread.audience)}}
+              </span>
+              <span ng-class="ctrl.statusClass(ctrl.thread.complaintStatus)">
+                <span class="pc-badge-dot"></span>Tranh chấp #{{ctrl.thread.complaintId}}: {{ctrl.statusLabel(ctrl.thread.complaintStatus)}}
+              </span>
+              <span ng-class="ctrl.statusClass(ctrl.thread.bookingStatus)">
+                Booking #{{ctrl.thread.bookingId}}: {{ctrl.statusLabel(ctrl.thread.bookingStatus)}}
+              </span>
+            </div>
+
+            <h2 style="margin:0;font-size:17px;font-weight:700;color:#0B3557;word-break:break-word;">
+              {{ctrl.thread.contactName || '—'}}
+            </h2>
+            <div style="font-size:12.5px;color:#526A80;margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <span ng-if="ctrl.thread.contactEmail">{{ctrl.thread.contactEmail}}</span>
+              <span ng-if="ctrl.thread.contactPhone">· {{ctrl.thread.contactPhone}}</span>
+              <span>· Escrow: <strong class="pc-num" style="color:#0F766E;">{{ctrl.money(ctrl.thread.escrowAmount || ctrl.thread.estimatedPrice)}}</strong></span>
+              <span ng-if="ctrl.thread.awaitingResponse" class="pc-badge pc-badge--warning" style="padding:1px 8px;">Đang chờ {{ctrl.roleShort(ctrl.thread.audience)}} bổ sung</span>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;flex-shrink:0;">
+            <button type="button"
+                    class="pc-btn pc-btn--sm"
+                    ng-click="ctrl.switchCounterpartStream()"
+                    title="Mở luồng trao đổi độc lập với bên còn lại của cùng tranh chấp">
+              <span>Chuyển sang luồng {{ctrl.thread.audience === 'CUSTOMER' ? 'Provider' : 'Customer'}}</span>
+            </button>
+            <button type="button"
+                    class="pc-btn pc-btn--sm"
+                    ng-click="ctrl.openDisputeDossier()">
+              <span>Hồ sơ phán quyết →</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Stream Isolation Indicator Banner -->
+        <div class="pc-support-stream-banner"
+             ng-class="ctrl.thread.audience === 'CUSTOMER' ? 'pc-support-stream-banner--customer' : 'pc-support-stream-banner--provider'">
+          <div>
+            <strong>Luồng riêng biệt: {{ctrl.roleShort(ctrl.thread.audience)}} ↔ Admin</strong>
+            <span> · Chỉ {{ctrl.thread.contactName}} ({{ctrl.roleShort(ctrl.thread.audience)}}) và Quản trị viên nhìn thấy tin nhắn trong luồng này.</span>
+          </div>
+          <button type="button"
+                  class="pc-btn pc-btn--ghost pc-btn--sm"
+                  ng-if="ctrl.thread.content"
+                  ng-click="ctrl.showComplaintDetail = !ctrl.showComplaintDetail">
+            {{ctrl.showComplaintDetail ? 'Ẩn lý do tranh chấp' : 'Xem lý do tranh chấp ban đầu'}}
+          </button>
+        </div>
+
+        <!-- Collapsible Initial Dispute Reason Context -->
+        <div class="pc-support-context-bar" ng-if="ctrl.showComplaintDetail && ctrl.thread.content">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:#71889E;margin-bottom:3px;">
+            Nội dung khiếu nại ban đầu của Customer ({{ctrl.thread.customerName}}) · Mở lúc {{ctrl.formatDateTime(ctrl.thread.createdAt)}}
+          </div>
+          <div style="white-space:pre-wrap;word-break:break-word;">{{ctrl.thread.content}}</div>
+        </div>
+
+        <!-- Inline Alerts for Send / Attachment -->
+        <div style="padding:10px 20px 0;" ng-if="ctrl.sendSuccess || ctrl.attachmentError || (ctrl.threadError && ctrl.thread)">
+          <div class="pc-alert" style="margin-bottom:8px;" ng-if="ctrl.sendSuccess">
+            <span>{{ctrl.sendSuccess}}</span>
+            <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.sendSuccess=''">Đóng</button>
+          </div>
+          <div class="pc-alert pc-alert--error" style="margin-bottom:8px;" ng-if="ctrl.attachmentError">
+            <span>{{ctrl.attachmentError}}</span>
+            <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.attachmentError=''">Đóng</button>
+          </div>
+          <div class="pc-alert pc-alert--error" style="margin-bottom:8px;" ng-if="ctrl.threadError && ctrl.thread">
+            <span>{{ctrl.threadError}}</span>
+            <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.retryActiveThread()">Thử lại</button>
+          </div>
+        </div>
+
+        <!-- Message Thread -->
+        <div class="pc-support-messages" id="pc-support-messages-box">
+          <!-- Empty Messages State -->
+          <div class="pc-empty" style="margin:auto;padding:24px 16px;" ng-if="!ctrl.thread.messages || ctrl.thread.messages.length === 0">
+            <p class="pc-empty-title">Chưa có tin nhắn nào trong luồng {{ctrl.roleShort(ctrl.thread.audience)}} ↔ Admin</p>
+            <p class="pc-empty-desc">
+              {{ctrl.isThreadWritable() ? ('Bạn có thể gửi phản hồi hỗ trợ hoặc yêu cầu ' + ctrl.thread.contactName + ' bổ sung bằng chứng trực tiếp bằng khung nhập bên dưới.') : 'Hồ sơ tranh chấp này đã đóng mà không phát sinh tin nhắn trong luồng hiện tại.'}}
+            </p>
+          </div>
+
+          <!-- Message Bubbles -->
+          <div class="pc-support-msg-row"
+               ng-repeat="m in ctrl.thread.messages track by m.id"
+               ng-class="[m.senderRole === 'ADMIN' ? 'pc-support-msg-row--admin' : 'pc-support-msg-row--contact', (m.senderRole === 'ADMIN' && m.messageType === 'REQUEST') ? 'is-request' : '']">
+            <div class="pc-support-msg-meta">
+              <strong style="color:#0B3557;">
+                {{m.senderRole === 'ADMIN' ? ('Admin' + (m.senderName ? ' · ' + m.senderName : '')) : (ctrl.thread.contactName + ' (' + ctrl.roleShort(m.senderRole) + ')')}}
+              </strong>
+              <span class="pc-badge pc-badge--warning" style="padding:1px 7px;font-size:10.5px;" ng-if="m.messageType === 'REQUEST'">
+                Yêu cầu bổ sung bằng chứng
+              </span>
+              <span class="pc-num" style="font-weight:500;">{{ctrl.formatDateTime(m.createdAt)}}</span>
+            </div>
+
+            <div class="pc-support-bubble">{{m.content}}</div>
+
+            <!-- Message Attachments -->
+            <div class="pc-support-att-list" ng-if="m.attachments && m.attachments.length > 0">
+              <div class="pc-support-att-chip" ng-repeat="att in m.attachments track by att.id">
+                <div style="min-width:0;flex:1;">
+                  <div class="pc-support-att-name" title="{{att.filename}}">{{att.filename}}</div>
+                  <div style="font-size:11px;color:#71889E;">{{att.mediaType}} · {{ctrl.formatBytes(att.byteSize)}}</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-shrink:0;">
+                  <button type="button"
+                          class="pc-btn pc-btn--sm"
+                          ng-if="ctrl.isPreviewable(att)"
+                          ng-disabled="ctrl.busyAttachmentId === att.id"
+                          ng-click="ctrl.handleAttachment(att, 'preview')">
+                    Xem
+                  </button>
+                  <button type="button"
+                          class="pc-btn pc-btn--sm"
+                          ng-disabled="ctrl.busyAttachmentId === att.id"
+                          ng-click="ctrl.handleAttachment(att, 'download')">
+                    {{ctrl.busyAttachmentId === att.id ? 'Đang tải…' : 'Tải về'}}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Read-only Closed Banner -->
+        <div class="pc-support-composer" ng-if="!ctrl.isThreadWritable()">
+          <div class="pc-alert pc-alert--info" style="margin-bottom:0;">
+            <span>Hồ sơ tranh chấp #{{ctrl.thread.complaintId}} đang ở trạng thái <strong>{{ctrl.statusLabel(ctrl.thread.complaintStatus)}}</strong> (chỉ đọc). Lịch sử tin nhắn và tệp đính kèm được lưu trữ nguyên vẹn.</span>
+          </div>
+        </div>
+
+        <!-- Active Message Composer -->
+        <form class="pc-support-composer" ng-if="ctrl.isThreadWritable()" ng-submit="ctrl.sendMessage()">
+          <!-- Mandatory Recipient Verification Bar -->
+          <div class="pc-support-recipient-bar">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+              <span style="font-size:12px;color:#526A80;">Người nhận:</span>
+              <span ng-class="ctrl.roleBadgeClass(ctrl.thread.audience)" style="padding:2px 8px;">
+                {{ctrl.roleShort(ctrl.thread.audience)}}
+              </span>
+              <strong style="color:#0B3557;">{{ctrl.thread.contactName}}</strong>
+              <span style="font-size:12px;color:#71889E;">(Booking #{{ctrl.thread.bookingId}} · Tranh chấp #{{ctrl.thread.complaintId}})</span>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;">
+              <label for="pc-support-msg-type" style="font-size:12px;color:#526A80;margin:0;">Loại tin:</label>
+              <select id="pc-support-msg-type"
+                      class="pc-select pc-select--sm"
+                      ng-model="ctrl.draft.messageType"
+                      ng-change="ctrl.onDraftChange()"
+                      ng-disabled="ctrl.sending">
+                <option value="MESSAGE">Phản hồi hỗ trợ</option>
+                <option value="REQUEST">Yêu cầu bổ sung bằng chứng</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Send / File Validation Errors -->
+          <div class="pc-alert pc-alert--error" style="margin-bottom:0;flex-wrap:wrap;" ng-if="ctrl.sendError">
+            <span style="flex:1;min-width:200px;">{{ctrl.sendError}}</span>
+            <button type="button"
+                    class="pc-btn pc-btn--sm"
+                    ng-if="ctrl.draft.clientMessageId && !ctrl.sending"
+                    ng-click="ctrl.sendMessage()">
+              Thử lại gửi
+            </button>
+          </div>
+
+          <div class="pc-alert pc-alert--error" style="margin-bottom:0;" ng-if="ctrl.fileError">
+            <span>{{ctrl.fileError}}</span>
+            <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.fileError=''">Đóng</button>
+          </div>
+
+          <!-- Selected Attachment Chips -->
+          <div class="pc-support-file-list" ng-if="ctrl.draft.attachments.length > 0">
+            <div class="pc-support-file-pill" ng-repeat="f in ctrl.draft.attachments track by f.localId">
+              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px;" title="{{f.filename}}">{{f.filename}}</span>
+              <span style="color:#71889E;">{{ctrl.formatBytes(f.byteSize)}}</span>
+              <button type="button"
+                      class="pc-btn pc-btn--ghost pc-btn--sm"
+                      style="height:22px;padding:0 6px;"
+                      ng-disabled="ctrl.sending"
+                      ng-click="ctrl.removeDraftFile(f.localId)"
+                      aria-label="Gỡ tệp đính kèm">×</button>
+            </div>
+          </div>
+
+          <!-- Textarea + Action Row -->
+          <textarea class="pc-textarea"
+                    rows="3"
+                    maxlength="5000"
+                    ng-model="ctrl.draft.content"
+                    ng-change="ctrl.onDraftChange()"
+                    ng-keydown="ctrl.onComposerKeydown($event)"
+                    ng-disabled="ctrl.sending"
+                    placeholder="Nhập nội dung gửi riêng cho {{ctrl.thread.contactName}} ({{ctrl.roleShort(ctrl.thread.audience)}})…"></textarea>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <input type="file"
+                     id="pc-support-file-input"
+                     multiple
+                     accept="image/png,image/jpeg,application/pdf,.png,.jpg,.jpeg,.pdf"
+                     style="display:none;">
+              <button type="button"
+                      class="pc-btn pc-btn--sm"
+                      ng-click="ctrl.triggerFileInput()"
+                      ng-disabled="ctrl.sending || ctrl.encodingFiles || ctrl.draft.attachments.length >= ctrl.maxFiles">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                <span>{{ctrl.encodingFiles ? 'Đang xử lý tệp…' : ('Đính kèm tệp (' + ctrl.draft.attachments.length + '/' + ctrl.maxFiles + ')')}}</span>
+              </button>
+              <span style="font-size:11.5px;color:#71889E;">PNG, JPEG, PDF · tối đa 2 MiB/tệp · {{(ctrl.draft.content || '').length}}/{{ctrl.maxContentLen}} ký tự</span>
+            </div>
+
+            <button type="submit"
+                    class="pc-btn pc-btn--primary"
+                    ng-disabled="ctrl.sending || ctrl.encodingFiles || !(ctrl.draft.content && ctrl.draft.content.trim())">
+              <span>{{ctrl.sending ? 'Đang gửi…' : ('Gửi tới ' + ctrl.roleShort(ctrl.thread.audience))}}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <!-- Attachment Preview Modal -->
+  <div class="pc-modal-backdrop" ng-if="ctrl.previewItem" ng-click="ctrl.closePreview()">
+    <div class="pc-modal pc-modal--lg" ng-click="$event.stopPropagation()">
+      <div class="pc-modal-head">
+        <div>
+          <h3 class="pc-modal-title">{{ctrl.previewItem.filename}}</h3>
+          <p class="pc-modal-sub">{{ctrl.previewItem.mediaType}}</p>
+        </div>
+        <button type="button" class="pc-modal-close" ng-click="ctrl.closePreview()" aria-label="Đóng">×</button>
+      </div>
+      <div class="pc-modal-body" style="text-align:center;background:#F8FAFC;">
+        <iframe ng-if="ctrl.previewItem.mediaType === 'application/pdf'"
+                ng-src="{{ctrl.previewItem.url}}"
+                title="{{ctrl.previewItem.filename}}"
+                style="width:100%;height:65vh;border:1px solid #E2E8F0;border-radius:8px;"></iframe>
+        <img ng-if="ctrl.previewItem.mediaType !== 'application/pdf'"
+             ng-src="{{ctrl.previewItem.rawUrl}}"
+             alt="{{ctrl.previewItem.filename}}"
+             style="max-width:100%;max-height:65vh;border-radius:8px;border:1px solid #E2E8F0;">
+      </div>
+      <div class="pc-modal-foot">
+        <button type="button" class="pc-btn" ng-click="ctrl.closePreview()">Đóng</button>
+      </div>
+    </div>
+  </div>
+</div>

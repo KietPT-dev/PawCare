@@ -1,6 +1,6 @@
 {
-  "id": "AdminPawCareConversationReportsFragment",
-  "name": "AdminPawCareConversationReportsFragment",
+  "id": "AdminPawCareSupportChatFragment",
+  "name": "AdminPawCareSupportChatFragment",
   "type": "fragment",
   "modelVersion": "2.6",
   "lastUpdate": 0,
@@ -20,8 +20,8 @@
         "type": "component",
         "dimension": { "xs": 12, "sm": 12, "md": 12, "lg": 12 },
         "propertyValues": { "cssClasses": { "type": "constant", "value": "" }, "hidden": { "type": "constant", "value": false } },
-        "reference": "pawCareAdminConversationReports",
-        "id": "pawCareAdminConversationReports",
+        "reference": "pawCareAdminSupportChat",
+        "id": "pawCareAdminSupportChat",
         "hasValidationError": false
       }
     ]

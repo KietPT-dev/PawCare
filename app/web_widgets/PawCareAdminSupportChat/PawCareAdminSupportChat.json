@@ -1,0 +1,16 @@
+{
+  "id": "pawCareAdminSupportChat",
+  "name": "PawCareAdminSupportChat",
+  "type": "widget",
+  "custom": true,
+  "modelVersion": "2.6",
+  "description": "PawCare Admin dispute support chat inbox with strict Customer and Provider stream separation.",
+  "template": "@pawCareAdminSupportChat.tpl.html",
+  "controller": "@pawCareAdminSupportChat.ctrl.js",
+  "properties": [],
+  "assets": [],
+  "requiredModules": [],
+  "webResources": [],
+  "order": 100,
+  "hasHelp": false
+}

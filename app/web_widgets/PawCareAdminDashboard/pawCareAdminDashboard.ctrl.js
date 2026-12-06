@@ -1,6 +1,9 @@
-function PawCareAdminDashboardCtrl($scope, $http, $q) {
+function PawCareAdminDashboardCtrl($scope, $http, $q, $window) {
   var vm = this;
-  var U = window.PawCareAdmin || {};
+
+  function utils() {
+    return ($window && $window.PawCareAdmin) || window.PawCareAdmin || {};
+  }
 
   vm.loading = false;
   vm.error = false;
@@ -12,7 +15,7 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
     totalUsers: 0, customers: 0, totalProviders: 0,
     pendingProviders: 0, approvedProviders: 0,
     totalBookings: 0, completedBookings: 0, activeBookings: 0, cancelledBookings: 0,
-    reviewCount: 0, avgRating: '0.0', openComplaints: 0, disputes: 0, openReports: 0
+    reviewCount: 0, avgRating: '0.0', openComplaints: 0, disputes: 0, unreadSupportThreads: 0
   };
   vm.finance = {};
   vm.bookingSeries = [];
@@ -29,13 +32,32 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
   var allReviews = [];
   var allComplaints = [];
   var financeData = {};
-  var openReportsTotal = 0;
+  var unreadSupportTotal = 0;
 
-  vm.money = function (v) { return U.formatMoney ? U.formatMoney(v) : (Number(v || 0).toLocaleString('vi-VN') + ' ₫'); };
-  vm.formatDateTime = function (v) { return U.formatDateTime ? U.formatDateTime(v) : String(v || '—'); };
-  vm.statusLabel = function (s) { return U.statusLabel ? U.statusLabel(s) : s; };
-  vm.statusClass = function (s) { return U.statusClass ? U.statusClass(s) : 'pc-badge'; };
-  vm.go = function (token) { if (U.navigate) U.navigate(token); };
+  vm.money = function (v) { var U = utils(); return U.formatMoney ? U.formatMoney(v) : (Number(v || 0).toLocaleString('vi-VN') + ' ₫'); };
+  vm.formatDateTime = function (v) { var U = utils(); return U.formatDateTime ? U.formatDateTime(v) : String(v || '—'); };
+  vm.statusLabel = function (s) { var U = utils(); return U.statusLabel ? U.statusLabel(s) : s; };
+  vm.statusClass = function (s) { var U = utils(); return U.statusClass ? U.statusClass(s) : 'pc-badge'; };
+  vm.go = function (token, params) {
+    if (!token) return;
+    var U = utils();
+    if (U.navigate) {
+      U.navigate(token, params);
+      return;
+    }
+    var normalized = token === 'conversation-reports' ? 'support-chat' : token;
+    try {
+      if ($window.parent && $window.parent !== $window) {
+        if ($window.parent.__PAWCARE_ADMIN_SHELL__ && typeof $window.parent.pawcareDisplayPage === 'function') {
+          $window.parent.pawcareDisplayPage(normalized, params || null);
+          return;
+        }
+        $window.parent.location.assign('/bonita/apps/pawcare-admin/' + encodeURIComponent(normalized) + '/');
+        return;
+      }
+    } catch (e) {}
+    $window.location.assign('/bonita/apps/pawcare-admin/' + encodeURIComponent(normalized) + '/');
+  };
 
   function safeGet(url, params) {
     return $http.get(url, params ? { params: params } : undefined).then(
@@ -46,6 +68,7 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
 
   function inDateRange(val) {
     if (!vm.filter.from && !vm.filter.to) return true;
+    var U = utils();
     var key = U.toDateKey ? U.toDateKey(val) : '';
     if (!key) return false;
     if (vm.filter.from && key < vm.filter.from) return false;
@@ -76,6 +99,7 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
       else if (st === 'CANCELLED' || st === 'REJECTED') cancelledB++;
       else activeB++;
 
+      var U = utils();
       var dKey = U.toDateKey ? U.toDateKey(b.booking_start || b.created_at) : '';
       if (dKey) {
         if (!dailyMap[dKey]) dailyMap[dKey] = { fullDate: dKey, count: 0, amount: 0 };
@@ -107,7 +131,7 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
       avgRating: avg,
       openComplaints: openComp,
       disputes: finDisputes.length,
-      openReports: openReportsTotal
+      unreadSupportThreads: unreadSupportTotal
     };
 
     vm.finance = finSummary;
@@ -138,6 +162,7 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
     vm.statusBreakdown = Object.keys(statusCounts).sort(function (a, b) {
       return statusCounts[b] - statusCounts[a];
     }).map(function (st) {
+      var U = utils();
       var tone = U.statusTone ? U.statusTone(st) : 'neutral';
       return {
         status: st,
@@ -203,17 +228,17 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
         badgeClass: 'pc-badge--info'
       });
     }
-    if (openReportsTotal > 0) {
+    if (unreadSupportTotal > 0) {
       queue.push({
-        page: 'conversation-reports',
-        title: 'Báo cáo hội thoại chờ kiểm duyệt',
-        subtitle: 'Các hội thoại bị báo cáo cần rà soát nội dung và xử lý',
-        countLabel: openReportsTotal + ' report',
-        badgeClass: 'pc-badge--warning'
+        page: 'support-chat',
+        title: 'Tin nhắn hỗ trợ tranh chấp chưa đọc',
+        subtitle: 'Phản hồi trao đổi riêng từ Customer hoặc Provider trong hồ sơ tranh chấp',
+        countLabel: unreadSupportTotal + ' luồng',
+        badgeClass: 'pc-badge--info'
       });
     }
     vm.workQueue = queue;
-    vm.totalWorkCount = pendingProv + pendingWithdrawals + finDisputes.length + openComp + openReportsTotal;
+    vm.totalWorkCount = pendingProv + pendingWithdrawals + finDisputes.length + openComp + unreadSupportTotal;
 
     // Recent bookings
     vm.recentBookings = filteredBookings.slice(0, 6);
@@ -221,6 +246,7 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
 
   vm.applyPreset = function (preset) {
     vm.preset = preset;
+    var U = utils();
     if (U.presetDateRange) {
       vm.filter = U.presetDateRange(preset);
     }
@@ -243,11 +269,12 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
       safeGet('/bonita/API/extension/reviews', { c: 100 }),
       safeGet('/bonita/API/extension/complaints', { c: 100 }),
       safeGet('/bonita/API/extension/finance', finParams),
-      safeGet('/bonita/API/extension/conversation-reports', { status: 'OPEN', page: 0, size: 1 })
+      safeGet('/bonita/API/extension/dispute-evidence', { mode: 'threads', page: 0, size: 1 })
     ]).then(function (res) {
       var anyOk = res.some(function (x) { return x.ok; });
       if (!anyOk) {
         vm.error = true;
+        var U = utils();
         vm.message = U.errorText ? U.errorText(res[0].response, 'Không thể kết nối API quản trị.') : 'Không thể tải số liệu.';
         return;
       }
@@ -257,7 +284,7 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
       allReviews = res[3].ok && res[3].data && res[3].data.data ? res[3].data.data : [];
       allComplaints = res[4].ok && res[4].data && res[4].data.data ? res[4].data.data : [];
       financeData = res[5].ok && res[5].data ? res[5].data : {};
-      openReportsTotal = res[6].ok && res[6].data ? Number(res[6].data.totalElements || 0) : 0;
+      unreadSupportTotal = res[6].ok && res[6].data && res[6].data.summary ? Number(res[6].data.summary.unreadThreads || 0) : 0;
 
       recompute();
     }).finally(function () {
@@ -265,8 +292,9 @@ function PawCareAdminDashboardCtrl($scope, $http, $q) {
     });
   };
 
-  if (U.bindShellRefresh) {
-    U.bindShellRefresh($scope, vm.load);
+  var UBind = utils();
+  if (UBind.bindShellRefresh) {
+    UBind.bindShellRefresh($scope, vm.load);
   }
   vm.load();
 }

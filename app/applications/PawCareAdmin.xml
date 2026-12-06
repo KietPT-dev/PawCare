@@ -12,7 +12,7 @@
             <applicationPage customPage="custompage_AdminPawCareComplaints" token="complaints"/>
             <applicationPage customPage="custompage_AdminPawCareFinance" token="finance"/>
             <applicationPage customPage="custompage_AdminPawCareDisputes" token="disputes"/>
-            <applicationPage customPage="custompage_AdminPawCareConversationReports" token="conversation-reports"/>
+            <applicationPage customPage="custompage_AdminPawCareSupportChat" token="support-chat"/>
             <applicationPage customPage="custompage_AdminPawCareAiAlerts" token="ai-alerts"/>
             <applicationPage customPage="custompage_AdminPawCareAiRecommendations" token="ai-recommendations"/>
         </applicationPages>
@@ -25,7 +25,7 @@
             <applicationMenu applicationPage="complaints"><displayName>Khiếu nại</displayName></applicationMenu>
             <applicationMenu applicationPage="finance"><displayName>Tài chính sàn</displayName></applicationMenu>
             <applicationMenu applicationPage="disputes"><displayName>Tranh chấp</displayName></applicationMenu>
-            <applicationMenu applicationPage="conversation-reports"><displayName>Báo cáo hội thoại</displayName></applicationMenu>
+            <applicationMenu applicationPage="support-chat"><displayName>Trò chuyện</displayName></applicationMenu>
             <applicationMenu applicationPage="ai-alerts"><displayName>Cảnh báo AI</displayName></applicationMenu>
             <applicationMenu applicationPage="ai-recommendations"><displayName>Khuyến nghị vận hành AI</displayName></applicationMenu>
         </applicationMenus>

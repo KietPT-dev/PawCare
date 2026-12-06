@@ -236,18 +236,138 @@
     return 'pc-badge pc-badge--' + statusTone(status);
   }
 
-  function navigate(pageToken) {
-    if (!pageToken) return;
+  function formatByteSize(bytes) {
+    var n = Number(bytes || 0);
+    if (!isFinite(n) || n <= 0) return '0 B';
+    if (n < 1024) return Math.round(n) + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MiB';
+  }
+
+  function normalizePageToken(pageToken) {
+    var raw = String(pageToken || '').trim();
+    if (raw === 'conversation-reports') return 'support-chat';
+    return raw;
+  }
+
+  function serializeQueryParams(params) {
+    if (!params || typeof params !== 'object') return '';
+    var pairs = [];
+    Object.keys(params).forEach(function (k) {
+      var v = params[k];
+      if (v !== undefined && v !== null && v !== '') {
+        pairs.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(v)));
+      }
+    });
+    return pairs.length ? ('?' + pairs.join('&')) : '';
+  }
+
+  function resolveAppTokenFromWindow(win) {
+    try {
+      var path = (win && win.location && win.location.pathname) || '';
+      var parts = path.split('/').filter(Boolean);
+      var appsIdx = parts.indexOf('apps');
+      if (appsIdx !== -1 && parts[appsIdx + 1]) {
+        return parts[appsIdx + 1];
+      }
+      var appIdx = parts.indexOf('app');
+      if (appIdx !== -1 && parts[appIdx + 1]) {
+        return parts[appIdx + 1];
+      }
+    } catch (e) {}
+    return 'pawcare-admin';
+  }
+
+  function navigate(pageToken, params) {
+    var targetToken = normalizePageToken(pageToken);
+    if (!targetToken) return;
+
+    try {
+      if (params && typeof params === 'object') {
+        window.sessionStorage.setItem('pawcareAdminRouteParams', JSON.stringify({
+          pageToken: targetToken,
+          params: params,
+          ts: Date.now()
+        }));
+      } else {
+        window.sessionStorage.removeItem('pawcareAdminRouteParams');
+      }
+    } catch (e) {}
+
+    var qs = serializeQueryParams(params);
     try {
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage(JSON.stringify({
-          message: 'pawcareNavigate',
-          pageToken: pageToken
-        }), '*');
+        if (window.parent.__PAWCARE_ADMIN_SHELL__ && typeof window.parent.pawcareDisplayPage === 'function') {
+          window.parent.pawcareDisplayPage(targetToken, params || null);
+          return;
+        }
+        if (window.parent.__PAWCARE_ADMIN_SHELL__) {
+          window.parent.postMessage(JSON.stringify({
+            message: 'pawcareNavigate',
+            pageToken: targetToken,
+            params: params || null
+          }), '*');
+          return;
+        }
+        var parentAppToken = resolveAppTokenFromWindow(window.parent);
+        window.parent.location.assign('/bonita/apps/' + encodeURIComponent(parentAppToken) + '/' + encodeURIComponent(targetToken) + '/' + qs);
         return;
       }
     } catch (e) {}
-    window.location.assign('../' + encodeURIComponent(pageToken) + '/');
+
+    var appToken = resolveAppTokenFromWindow(window);
+    window.location.assign('/bonita/apps/' + encodeURIComponent(appToken) + '/' + encodeURIComponent(targetToken) + '/' + qs);
+  }
+
+  function parseSearchString(search) {
+    var out = {};
+    var raw = String(search || '').replace(/^\?/, '').trim();
+    if (!raw) return out;
+    raw.split('&').forEach(function (part) {
+      if (!part) return;
+      var eq = part.indexOf('=');
+      var k = eq === -1 ? part : part.slice(0, eq);
+      var v = eq === -1 ? '' : part.slice(eq + 1);
+      try {
+        k = decodeURIComponent(k.replace(/\+/g, ' '));
+        v = decodeURIComponent(v.replace(/\+/g, ' '));
+      } catch (e) {}
+      if (k && k !== 'app') out[k] = v;
+    });
+    return out;
+  }
+
+  function consumeRouteParams(expectedPageToken) {
+    var merged = {};
+    try {
+      var storedRaw = window.sessionStorage.getItem('pawcareAdminRouteParams');
+      if (storedRaw) {
+        var stored = JSON.parse(storedRaw);
+        if (stored && (!expectedPageToken || normalizePageToken(stored.pageToken) === normalizePageToken(expectedPageToken))) {
+          if (!stored.ts || (Date.now() - Number(stored.ts)) < 60000) {
+            Object.keys(stored.params || {}).forEach(function (k) {
+              merged[k] = stored.params[k];
+            });
+          }
+          window.sessionStorage.removeItem('pawcareAdminRouteParams');
+        }
+      }
+    } catch (e) {}
+
+    try {
+      if (window.parent && window.parent !== window && window.parent.location) {
+        var parentParams = parseSearchString(window.parent.location.search);
+        Object.keys(parentParams).forEach(function (k) {
+          merged[k] = parentParams[k];
+        });
+      }
+    } catch (e) {}
+
+    var ownParams = parseSearchString(window.location ? window.location.search : '');
+    Object.keys(ownParams).forEach(function (k) {
+      merged[k] = ownParams[k];
+    });
+    return merged;
   }
 
   function bindShellRefresh($scope, callback) {
@@ -413,7 +533,10 @@
     statusLabel: statusLabel,
     statusTone: statusTone,
     statusClass: statusClass,
+    formatByteSize: formatByteSize,
+    normalizePageToken: normalizePageToken,
     navigate: navigate,
+    consumeRouteParams: consumeRouteParams,
     bindShellRefresh: bindShellRefresh,
     errorText: errorText,
     safeParseJson: safeParseJson,
