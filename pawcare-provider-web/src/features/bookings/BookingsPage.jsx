@@ -298,50 +298,69 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
       {/* Filter Toolbar */}
       <section className="panel filter-panel">
         <div className="bookings-filter-bar">
-          {/* Search Box */}
-          <div className="search-input-wrapper">
-            <Icons.Search size={16} />
-            <input
-              type="text"
-              className="search-input"
-              placeholder="Tìm theo mã đơn, khách hàng, tên pet, dịch vụ…"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-            />
-            {query && (
+          <div className="bookings-filter-controls">
+            {/* Search Box */}
+            <div className="search-input-wrapper">
+              <Icons.Search size={16} />
+              <input
+                type="text"
+                className="search-input"
+                placeholder="Tìm theo mã đơn, khách hàng, tên pet, dịch vụ…"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  onClick={() => setQuery('')}
+                >
+                  <Icons.Close size={14} />
+                </button>
+              )}
+            </div>
+
+            {/* Date Picker */}
+            <div className="date-input-wrapper">
+              <Icons.Calendar size={15} />
+              <input
+                type="date"
+                className="form-input date-input"
+                value={date}
+                onChange={e => setDate(e.target.value)}
+              />
+              {date && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  onClick={() => setDate('')}
+                  title="Xóa lọc ngày"
+                  aria-label="Xóa lọc ngày"
+                >
+                  <Icons.Close size={13} />
+                </button>
+              )}
+            </div>
+
+            {(query || status || date) && (
               <button
                 type="button"
-                className="search-clear-btn"
-                onClick={() => setQuery('')}
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  setQuery('')
+                  setStatus('')
+                  setDate('')
+                }}
               >
                 <Icons.Close size={14} />
-              </button>
-            )}
-          </div>
-
-          {/* Date Picker */}
-          <div className="date-input-wrapper">
-            <Icons.Calendar size={15} />
-            <input
-              type="date"
-              className="form-input date-input"
-              value={date}
-              onChange={e => setDate(e.target.value)}
-            />
-            {date && (
-              <button
-                type="button"
-                className="search-clear-btn"
-                onClick={() => setDate('')}
-                title="Xóa lọc ngày"
-              >
-                <Icons.Close size={13} />
+                <span>Xóa lọc</span>
               </button>
             )}
           </div>
 
           {/* Status Tabs */}
-          <div className="status-tabs">
+          <div className="status-tabs" role="tablist" aria-label="Lọc theo trạng thái booking">
             {STATUS_GROUPS.map(g => (
               <button
                 key={g.id}
@@ -369,7 +388,7 @@ export default function BookingsPage({ token, onMutated, onOpenMessages, focusBo
           <Loading />
         ) : visible.length > 0 ? (
           <div className="table-responsive">
-            <table className="data-table">
+            <table className="data-table bookings-table">
               <thead>
                 <tr>
                   <th>Mã &amp; Khách hàng</th>

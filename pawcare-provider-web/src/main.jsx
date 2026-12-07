@@ -212,7 +212,7 @@ function App() {
     return () => clearTimeout(id)
   }, [token, refresh])
 
-  // Close dropdowns when clicking outside
+  // Close dropdowns when clicking outside & close mobile drawer on Escape
   useEffect(() => {
     function handleClickOutside(e) {
       if (!e.target.closest('.dropdown-wrap')) {
@@ -220,8 +220,19 @@ function App() {
         setUserDropdownOpen(false)
       }
     }
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') {
+        setNotifDropdownOpen(false)
+        setUserDropdownOpen(false)
+        setMobileMenuOpen(false)
+      }
+    }
     window.addEventListener('click', handleClickOutside)
-    return () => window.removeEventListener('click', handleClickOutside)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('click', handleClickOutside)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
   }, [])
 
   if (!token) {
@@ -366,6 +377,14 @@ function App() {
               <span className="logo-badge">Provider Portal</span>
             </div>
           </div>
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            aria-label="Đóng menu"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <Icons.Close size={18} />
+          </button>
         </div>
 
         {/* Clinic Info Widget */}
