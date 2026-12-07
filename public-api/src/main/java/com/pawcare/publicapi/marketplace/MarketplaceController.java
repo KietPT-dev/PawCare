@@ -11,6 +11,7 @@ import com.pawcare.publicapi.marketplace.dto.ReviewReplyRequest;
 import com.pawcare.publicapi.wallet.PaymentMethod;
 import com.pawcare.publicapi.wallet.WalletService;
 import com.pawcare.publicapi.location.LocationService;
+import com.pawcare.publicapi.location.ProviderDistanceService;
 import com.pawcare.publicapi.media.ProviderCoverService;
 import com.pawcare.publicapi.provider.ProviderAccessGuard;
 import com.pawcare.publicapi.web.ApiException;
@@ -19,6 +20,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.*;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -36,8 +38,19 @@ public class MarketplaceController {
     private final LocationService locations;
     private final ProviderCoverService covers;
     private final ProviderAccessGuard providerAccess;
+    private final ProviderDistanceService distances;
+    private final ProviderViewService providerViews;
+
     public MarketplaceController(JdbcTemplate db, WalletService wallets, BookingWorkflowService workflow, BookingWorkflowOutbox workflowOutbox,
                                  LocationService locations, ProviderCoverService covers, ProviderAccessGuard providerAccess) {
+        this(db, wallets, workflow, workflowOutbox, locations, covers, providerAccess,
+                new ProviderDistanceService(db, locations), new ProviderViewService(db));
+    }
+
+    @Autowired
+    public MarketplaceController(JdbcTemplate db, WalletService wallets, BookingWorkflowService workflow, BookingWorkflowOutbox workflowOutbox,
+                                 LocationService locations, ProviderCoverService covers, ProviderAccessGuard providerAccess,
+                                 ProviderDistanceService distances, ProviderViewService providerViews) {
         this.db = db;
         this.wallets = wallets;
         this.workflow = workflow;
@@ -45,6 +58,8 @@ public class MarketplaceController {
         this.locations = locations;
         this.covers = covers;
         this.providerAccess = providerAccess;
+        this.distances = distances;
+        this.providerViews = providerViews;
     }
 
     // Public catalogue --------------------------------------------------------
@@ -55,47 +70,114 @@ public class MarketplaceController {
                                                @RequestParam(defaultValue="20") int size,
                                                HttpServletRequest request, HttpServletResponse response) {
         CurrentPrincipal principal = request == null ? null : (CurrentPrincipal) request.getAttribute("pawcare.principal");
-        List<Map<String,Object>> result = providerCatalogue(status, sort, page, size, principal);
-        response.setHeader("X-Page", String.valueOf(Math.max(page, 0)));
-        response.setHeader("X-Page-Size", String.valueOf(Math.min(Math.max(size, 1), 100)));
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        List<Map<String,Object>> result = providerCatalogue(status, sort, safePage, safeSize, principal, response);
+        if (response != null) {
+            response.setHeader("X-Page", String.valueOf(safePage));
+            response.setHeader("X-Page-Size", String.valueOf(safeSize));
+        }
         return result;
+    }
+
+    @GetMapping("/providers/most-viewed")
+    public List<Map<String,Object>> mostViewedProviders(@RequestParam(defaultValue="0") int page,
+                                                        @RequestParam(defaultValue="10") int size,
+                                                        HttpServletRequest request, HttpServletResponse response) {
+        CurrentPrincipal principal = request == null ? null : (CurrentPrincipal) request.getAttribute("pawcare.principal");
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 50);
+        List<Map<String,Object>> allRows = queryApprovedProviders("APPROVED");
+        sortProviders(allRows, "MOST_VIEWED");
+        List<Map<String,Object>> paged = slicePage(allRows, safePage, safeSize);
+
+        if (principal != null && "CUSTOMER".equalsIgnoreCase(principal.role())) {
+            if (response != null) {
+                response.setHeader("Cache-Control", "private, no-store");
+            }
+            Map<Long, BigDecimal> cachedDistances = distances.readCachedDistances(principal.profileId(), paged);
+            for (Map<String,Object> row : paged) {
+                long providerId = ((Number) row.get("id")).longValue();
+                row.put("distance_km", cachedDistances.get(providerId));
+                stripInternalCatalogueFields(row);
+            }
+        } else {
+            for (Map<String,Object> row : paged) {
+                row.put("distance_km", null);
+                stripInternalCatalogueFields(row);
+            }
+        }
+        if (response != null) {
+            response.setHeader("X-Page", String.valueOf(safePage));
+            response.setHeader("X-Page-Size", String.valueOf(safeSize));
+            response.setHeader("X-Total-Count", String.valueOf(allRows.size()));
+        }
+        return paged;
+    }
+
+    @PostMapping("/providers/{id}/views")
+    public Map<String,Object> recordProviderView(@CurrentUser CurrentPrincipal p, @PathVariable long id) {
+        return providerViews.recordView(p, id);
     }
 
     /** Backward-compatible helper for direct consumers/tests that need the default catalogue. */
     public List<Map<String,Object>> providers(String status) {
-        return providerCatalogue(status, "DEFAULT", 0, 20, null);
+        return providerCatalogue(status, "DEFAULT", 0, 20, null, null);
     }
 
-    private List<Map<String,Object>> providerCatalogue(String status, String requestedSort, int page, int size, CurrentPrincipal principal) {
+    private List<Map<String,Object>> providerCatalogue(String status, String requestedSort, int safePage, int safeSize,
+                                                       CurrentPrincipal principal, HttpServletResponse response) {
         String s = status == null || status.isBlank() ? "APPROVED" : status.trim().toUpperCase(Locale.ROOT);
         if (!"APPROVED".equals(s)) throw new ApiException(400, "Only APPROVED providers are public");
         String sort = requestedSort == null ? "DEFAULT" : requestedSort.trim().toUpperCase(Locale.ROOT);
-        if (!Set.of("DEFAULT", "RATING", "NEWEST", "NEAREST").contains(sort)) throw new ApiException(400, "sort must be DEFAULT, RATING, NEWEST or NEAREST");
-        int safePage = Math.max(page, 0), safeSize = Math.min(Math.max(size, 1), 100);
-        List<Object> args = new ArrayList<>();
-        String distance = "NULL AS distance_km";
-        String nearestWhere = "";
-        String order;
-        if ("NEAREST".equals(sort)) {
-            if (principal == null || !"CUSTOMER".equals(principal.role())) throw new ApiException(401, "Customer location is required for NEAREST sort");
-            Map<String,Object> location = one("SELECT latitude,longitude,geocode_status FROM user_profiles WHERE id=?", principal.profileId());
-            if (location == null || location.get("latitude") == null || location.get("longitude") == null || !"RESOLVED".equals(String.valueOf(location.get("geocode_status")))) {
-                throw new ApiException(409, "Customer address must be geocoded before using NEAREST sort");
+        if (!Set.of("DEFAULT", "RATING", "NEWEST", "NEAREST", "MOST_VIEWED").contains(sort)) {
+            throw new ApiException(400, "sort must be DEFAULT, RATING, NEWEST, NEAREST or MOST_VIEWED");
+        }
+
+        List<Map<String,Object>> rows = queryApprovedProviders(s);
+        if (principal != null && "CUSTOMER".equalsIgnoreCase(principal.role())) {
+            if (response != null) {
+                response.setHeader("Cache-Control", "private, no-store");
             }
-            distance = "ROUND(6371 * ACOS(LEAST(1, GREATEST(-1, COS(RADIANS(?)) * COS(RADIANS(p.latitude)) * COS(RADIANS(p.longitude) - RADIANS(?)) + SIN(RADIANS(?)) * SIN(RADIANS(p.latitude))))), 2) AS distance_km";
-            args.add(location.get("latitude")); args.add(location.get("longitude")); args.add(location.get("latitude"));
-            nearestWhere = " AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL AND p.geocode_status='RESOLVED'";
-            order = "distance_km ASC, p.created_at DESC";
-        } else if ("RATING".equals(sort)) order = "average_rating DESC, review_count DESC, p.created_at DESC";
-        else order = "p.created_at DESC, p.id DESC";
-        args.add(s); args.add(safeSize); args.add((long) safePage * safeSize);
-        return db.queryForList("""
+            ProviderDistanceService.DistanceBatchResult distResult =
+                    distances.resolveDistances(principal.profileId(), rows);
+            if (response != null) {
+                response.setHeader("X-Distance-Status", distResult.customerDistanceStatus());
+            }
+            for (Map<String,Object> row : rows) {
+                long providerId = ((Number) row.get("id")).longValue();
+                row.put("distance_km", distResult.distances().get(providerId));
+            }
+        } else {
+            if (response != null && "NEAREST".equals(sort)) {
+                response.setHeader("X-Distance-Status", "UNAUTHENTICATED");
+            }
+            for (Map<String,Object> row : rows) {
+                row.put("distance_km", null);
+            }
+        }
+
+        sortProviders(rows, sort);
+        List<Map<String,Object>> paged = slicePage(rows, safePage, safeSize);
+        for (Map<String,Object> row : paged) {
+            stripInternalCatalogueFields(row);
+        }
+        if (response != null) {
+            response.setHeader("X-Total-Count", String.valueOf(rows.size()));
+        }
+        return paged;
+    }
+
+    private List<Map<String,Object>> queryApprovedProviders(String approvedStatus) {
+        List<Map<String,Object>> queried = db.queryForList("""
                 SELECT p.id, p.name, p.provider_type, p.phone, p.email, p.address,
+                       p.address_line1, p.ward, p.district, p.province,
                        p.service_area, p.description, p.cover_image_url,
                        COALESCE(review_metrics.average_rating, 0) AS average_rating,
                        COALESCE(review_metrics.review_count, 0) AS review_count,
-                       DATE_FORMAT(p.created_at, '%%Y-%%m-%%dT%%H:%%i:%%s') AS created_at,
-                       %s
+                       COALESCE(view_metrics.total_views, 0) AS view_count,
+                       DATE_FORMAT(view_metrics.last_viewed_at, '%Y-%m-%dT%H:%i:%s') AS last_viewed_at,
+                       DATE_FORMAT(p.created_at, '%Y-%m-%dT%H:%i:%s') AS created_at
                 FROM providers p
                 LEFT JOIN (
                     SELECT r.provider_id,
@@ -105,10 +187,102 @@ public class MarketplaceController {
                     WHERE r.is_visible = 1
                     GROUP BY r.provider_id
                 ) review_metrics ON review_metrics.provider_id = p.id
-                WHERE p.status = ? AND p.is_active = 1%s
-                ORDER BY %s
-                LIMIT ? OFFSET ?
-                """.formatted(distance, nearestWhere, order), args.toArray());
+                LEFT JOIN (
+                    SELECT pv.provider_id,
+                           SUM(pv.view_count) AS total_views,
+                           MAX(pv.last_counted_at) AS last_viewed_at
+                    FROM provider_views pv
+                    GROUP BY pv.provider_id
+                ) view_metrics ON view_metrics.provider_id = p.id
+                WHERE p.status = ? AND p.is_active = 1
+                ORDER BY p.created_at DESC, p.id DESC
+                """, approvedStatus);
+        List<Map<String,Object>> mutable = new ArrayList<>(queried.size());
+        for (Map<String,Object> row : queried) {
+            mutable.add(new LinkedHashMap<>(row));
+        }
+        return mutable;
+    }
+
+    private static void sortProviders(List<Map<String,Object>> rows, String sort) {
+        Comparator<Map<String,Object>> defaultTieBreaker = (a, b) -> {
+            int createdCmp = compareTextDesc(a.get("created_at"), b.get("created_at"));
+            if (createdCmp != 0) return createdCmp;
+            return Long.compare(longVal(b.get("id")), longVal(a.get("id")));
+        };
+
+        if ("NEAREST".equals(sort)) {
+            rows.sort((a, b) -> {
+                BigDecimal da = decimalVal(a.get("distance_km"));
+                BigDecimal dbVal = decimalVal(b.get("distance_km"));
+                if (da == null && dbVal == null) return defaultTieBreaker.compare(a, b);
+                if (da == null) return 1;
+                if (dbVal == null) return -1;
+                int cmp = da.compareTo(dbVal);
+                return cmp != 0 ? cmp : defaultTieBreaker.compare(a, b);
+            });
+        } else if ("RATING".equals(sort)) {
+            rows.sort((a, b) -> {
+                int avgCmp = Double.compare(doubleVal(b.get("average_rating")), doubleVal(a.get("average_rating")));
+                if (avgCmp != 0) return avgCmp;
+                int countCmp = Long.compare(longVal(b.get("review_count")), longVal(a.get("review_count")));
+                return countCmp != 0 ? countCmp : defaultTieBreaker.compare(a, b);
+            });
+        } else if ("MOST_VIEWED".equals(sort)) {
+            rows.sort((a, b) -> {
+                int viewCmp = Long.compare(longVal(b.get("view_count")), longVal(a.get("view_count")));
+                if (viewCmp != 0) return viewCmp;
+                int lastViewedCmp = compareTextDesc(a.get("last_viewed_at"), b.get("last_viewed_at"));
+                if (lastViewedCmp != 0) return lastViewedCmp;
+                int avgCmp = Double.compare(doubleVal(b.get("average_rating")), doubleVal(a.get("average_rating")));
+                return avgCmp != 0 ? avgCmp : defaultTieBreaker.compare(a, b);
+            });
+        } else {
+            rows.sort(defaultTieBreaker);
+        }
+    }
+
+    private static List<Map<String,Object>> slicePage(List<Map<String,Object>> rows, int page, int size) {
+        long startLong = (long) page * size;
+        if (startLong >= rows.size()) {
+            return List.of();
+        }
+        int start = (int) startLong;
+        int end = Math.min(start + size, rows.size());
+        return new ArrayList<>(rows.subList(start, end));
+    }
+
+    private static void stripInternalCatalogueFields(Map<String,Object> row) {
+        row.remove("address_line1");
+        row.remove("ward");
+        row.remove("district");
+        row.remove("province");
+        row.remove("last_viewed_at");
+    }
+
+    private static int compareTextDesc(Object a, Object b) {
+        String sa = a == null ? "" : a.toString();
+        String sb = b == null ? "" : b.toString();
+        return sb.compareTo(sa);
+    }
+
+    private static long longVal(Object raw) {
+        if (raw instanceof Number n) return n.longValue();
+        if (raw == null) return 0L;
+        try { return Long.parseLong(raw.toString()); } catch (NumberFormatException e) { return 0L; }
+    }
+
+    private static double doubleVal(Object raw) {
+        if (raw instanceof Number n) return n.doubleValue();
+        if (raw == null) return 0.0;
+        try { return Double.parseDouble(raw.toString()); } catch (NumberFormatException e) { return 0.0; }
+    }
+
+    private static BigDecimal decimalVal(Object raw) {
+        if (raw instanceof BigDecimal bd) return bd;
+        if (raw instanceof Number n) return BigDecimal.valueOf(n.doubleValue());
+        if (raw == null) return null;
+        try { return new BigDecimal(raw.toString()); } catch (NumberFormatException e) { return null; }
     }
     @GetMapping("/categories")
     public List<Map<String,Object>> categories() {

@@ -531,7 +531,8 @@ void main() {
     final api = PawCareApi(
       baseUrl: 'http://pawcare.test/api/v1',
       client: MockClient((request) async {
-        if (request.url.path.endsWith('/providers')) {
+        if (request.url.path.endsWith('/providers') ||
+            request.url.path.endsWith('/providers/most-viewed')) {
           return _jsonResponse([
             {
               'id': 1,
@@ -749,7 +750,8 @@ void main() {
     final api = PawCareApi(
       baseUrl: 'http://pawcare.test/api/v1',
       client: MockClient((request) async {
-        if (request.url.path.endsWith('/providers')) {
+        if (request.url.path.endsWith('/providers') ||
+            request.url.path.endsWith('/providers/most-viewed')) {
           return _jsonResponse(List.generate(
             12,
             (i) => {
@@ -827,6 +829,163 @@ void main() {
           .currentIndex,
       0,
     );
+  });
+
+  testWidgets(
+      'Discovery displays distance km or unresolved fallback and Nearby sorts nearest first with unresolved last',
+      (tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final state = DiscoveryState();
+    addTearDown(state.dispose);
+    var providerFetchCount = 0;
+    final api = PawCareApi(
+      baseUrl: 'http://pawcare.test/api/v1',
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/auth/me')) {
+          return _jsonResponse({
+            'id': 11,
+            'address': '12 Lê Lợi, Quận 1, TP.HCM',
+            'geocodeStatus': 'NOT_REQUESTED',
+          });
+        }
+        if (request.url.path.endsWith('/providers')) {
+          providerFetchCount++;
+          return _jsonResponse([
+            {
+              'id': 1,
+              'name': 'Shop Chưa Có Vị Trí',
+              'service_area': 'Quận 7',
+              'distance_km': null,
+            },
+            {
+              'id': 2,
+              'name': 'Shop Gần Bạn',
+              'service_area': 'Quận 1',
+              'distance_km': 2.4,
+            },
+          ]);
+        }
+        return _jsonResponse([]);
+      }),
+    );
+    addTearDown(api.close);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: DiscoveryScreen(api: api, state: state),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cách bạn khoảng 2.4 km'), findsOneWidget);
+    expect(find.text('Chưa xác định khoảng cách'), findsOneWidget);
+    expect(providerFetchCount, 1);
+
+    // Tap "Gần tôi" -> works with temporary geocoding mode (NOT_REQUESTED) and places nearest first, unresolved last.
+    await tester.tap(find.text('Gần tôi'));
+    await tester.pumpAndSettle();
+    expect(providerFetchCount, 2);
+
+    final nearOffset = tester.getTopLeft(find.text('Shop Gần Bạn'));
+    final unknownOffset = tester.getTopLeft(find.text('Shop Chưa Có Vị Trí'));
+    expect(nearOffset.dy, lessThan(unknownOffset.dy));
+
+    // Switching to "Đánh giá cao" and back to "Gần tôi" reuses loaded data without extra /providers calls.
+    await tester.tap(find.text('Đánh giá cao'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gần tôi'));
+    await tester.pumpAndSettle();
+    expect(providerFetchCount, 2);
+  });
+
+  testWidgets(
+      'ProviderDetailScreen records view once when authenticated and ignores tracking errors',
+      (tester) async {
+    var viewCalls = 0;
+    final api = PawCareApi(
+      baseUrl: 'http://pawcare.test/api/v1',
+      client: MockClient((request) async {
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/providers/8/views')) {
+          viewCalls++;
+          return _jsonResponse({'error': 'Temporary failure'}, 500);
+        }
+        if (request.url.path.endsWith('/services')) {
+          return _jsonResponse([
+            {
+              'id': 101,
+              'name': 'Tắm thảo dược',
+              'duration_minutes': 45,
+              'price': 150000,
+            },
+          ]);
+        }
+        return _jsonResponse([]);
+      }),
+    )..useToken('customer-jwt-token');
+    addTearDown(api.close);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: ProviderDetailScreen(
+        api: api,
+        provider: const {'id': '8', 'name': 'Paw Spa Quận 1'},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(viewCalls, 1);
+    expect(find.text('Tắm thảo dược'), findsOneWidget);
+
+    // Tapping a service triggers setState rebuild, which must NOT fire another view call.
+    await tester.tap(find.text('Tắm thảo dược'));
+    await tester.pumpAndSettle();
+    expect(viewCalls, 1);
+  });
+
+  testWidgets('Home displays Cửa hàng được xem nhiều from most-viewed endpoint',
+      (tester) async {
+    var hitMostViewedEndpoint = false;
+    final api = PawCareApi(
+      baseUrl: 'http://pawcare.test/api/v1',
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/providers/most-viewed')) {
+          hitMostViewedEndpoint = true;
+          return _jsonResponse([
+            {
+              'id': 9,
+              'name': 'Boss Care Hàng Đầu',
+              'service_area': 'Quận 3',
+              'average_rating': 4.9,
+              'review_count': 24,
+              'view_count': 40,
+            },
+          ]);
+        }
+        return _jsonResponse([]);
+      }),
+    );
+    addTearDown(api.close);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: Scaffold(
+        body: HomeScreen(
+          profile: const {'fullName': 'Minh Khoa'},
+          api: api,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(hitMostViewedEndpoint, isTrue);
+    expect(find.text('Cửa hàng được xem nhiều'), findsOneWidget);
+    expect(find.text('Gợi ý cho bạn'), findsNothing);
+    expect(find.text('Boss Care Hàng Đầu'), findsOneWidget);
   });
 }
 

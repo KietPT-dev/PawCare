@@ -1,10 +1,9 @@
 package com.pawcare.publicapi.location;
 
-import java.math.BigDecimal;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,24 +14,68 @@ import org.springframework.transaction.annotation.Transactional;
 public class LocationService {
     private final JdbcTemplate db;
     private final Optional<GeocodingProvider> geocodingProvider;
+    private final boolean temporary;
 
     public LocationService(JdbcTemplate db, ObjectProvider<GeocodingProvider> geocodingProvider) {
+        this(db, geocodingProvider, true);
+    }
+
+    @Autowired
+    public LocationService(
+            JdbcTemplate db,
+            ObjectProvider<GeocodingProvider> geocodingProvider,
+            @Value("${pawcare.geocoding.temporary:true}") boolean temporary) {
         this.db = db;
-        this.geocodingProvider = Optional.ofNullable(geocodingProvider.getIfAvailable());
+        this.geocodingProvider = Optional.ofNullable(geocodingProvider == null ? null : geocodingProvider.getIfAvailable());
+        this.temporary = temporary;
+    }
+
+    public boolean isTemporaryMode() {
+        return temporary;
+    }
+
+    /**
+     * Performs an on-demand temporary geocode (Mapbox permanent=false) in memory only.
+     * Callers must never persist the returned latitude/longitude coordinates.
+     */
+    public GeocodingResult geocodeTemporary(String address) {
+        if (address == null || address.isBlank()) {
+            return GeocodingResult.failed("NOT_FOUND", "Address could not be geocoded");
+        }
+        return geocodingProvider
+                .map(provider -> provider.geocodeTemporary(address))
+                .orElseGet(() -> GeocodingResult.failed("NOT_CONFIGURED", "Geocoding provider is not configured"));
     }
 
     @Transactional
     public void queueCustomer(long profileId) {
-        db.update("UPDATE user_profiles SET latitude=NULL,longitude=NULL,geocode_status='PENDING',geocode_error=NULL,geocoded_at=NULL WHERE id=?", profileId);
+        String nextStatus = temporary ? "NOT_REQUESTED" : "PENDING";
+        db.update(
+                "UPDATE user_profiles SET latitude=NULL,longitude=NULL,geocode_status=?,geocode_error=NULL,geocoded_at=NULL WHERE id=?",
+                nextStatus,
+                profileId);
+        db.update(
+                "UPDATE customer_provider_distances SET status='STALE', retry_after=NULL WHERE customer_profile_id=?",
+                profileId);
     }
 
     @Transactional
     public void queueProvider(long providerId) {
-        db.update("UPDATE providers SET latitude=NULL,longitude=NULL,geocode_status='PENDING',geocode_error=NULL,geocoded_at=NULL WHERE id=?", providerId);
+        String nextStatus = temporary ? "NOT_REQUESTED" : "PENDING";
+        db.update(
+                "UPDATE providers SET latitude=NULL,longitude=NULL,geocode_status=?,geocode_error=NULL,geocoded_at=NULL WHERE id=?",
+                nextStatus,
+                providerId);
+        db.update(
+                "UPDATE customer_provider_distances SET status='STALE', retry_after=NULL WHERE provider_id=?",
+                providerId);
     }
 
     @Scheduled(fixedDelayString = "${pawcare.geocoding.retry-delay-ms:60000}")
     public void geocodePending() {
+        if (temporary) {
+            return;
+        }
         geocode("user_profiles", "id", "SELECT id,address FROM user_profiles WHERE geocode_status='PENDING' AND address IS NOT NULL ORDER BY updated_at LIMIT 25");
         geocode("providers", "id", "SELECT id,address FROM providers WHERE geocode_status='PENDING' AND address IS NOT NULL ORDER BY updated_at LIMIT 25");
     }

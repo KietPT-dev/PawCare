@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/network/pawcare_api.dart';
@@ -25,6 +27,7 @@ class ProviderDetailScreen extends StatefulWidget {
 class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
   late Future<List<Map<String, dynamic>>> _services;
   Map<String, dynamic>? selected;
+  bool _viewRecorded = false;
   int get id => int.tryParse(widget.provider['id'] ?? '') ?? 0;
   ProviderRating get _rating => ProviderRating.fromMap(widget.provider);
 
@@ -32,6 +35,27 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
   void initState() {
     super.initState();
     _services = widget.api.list('/services?providerId=$id');
+    _recordProviderViewOnce();
+  }
+
+  void _recordProviderViewOnce() {
+    if (_viewRecorded || id <= 0) {
+      return;
+    }
+    final token = widget.api.currentAccessToken;
+    if (token == null || token.trim().isEmpty) {
+      return;
+    }
+    _viewRecorded = true;
+    unawaited(_sendProviderView());
+  }
+
+  Future<void> _sendProviderView() async {
+    try {
+      await widget.api.post('/providers/$id/views', const <String, dynamic>{});
+    } catch (_) {
+      // Best-effort tracking: never disrupt viewing provider details.
+    }
   }
 
   @override

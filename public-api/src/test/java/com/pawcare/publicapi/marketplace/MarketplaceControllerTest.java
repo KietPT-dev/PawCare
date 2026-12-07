@@ -1,23 +1,28 @@
 package com.pawcare.publicapi.marketplace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.pawcare.publicapi.auth.CurrentPrincipal;
 import com.pawcare.publicapi.bonita.BookingWorkflowOutbox;
 import com.pawcare.publicapi.location.LocationService;
-import com.pawcare.publicapi.media.ProviderCoverService;
-import com.pawcare.publicapi.provider.ProviderAccessGuard;
+import com.pawcare.publicapi.location.ProviderDistanceService;
 import com.pawcare.publicapi.marketplace.dto.BookingStatusRequest;
 import com.pawcare.publicapi.marketplace.dto.ReviewReplyRequest;
+import com.pawcare.publicapi.media.ProviderCoverService;
+import com.pawcare.publicapi.provider.ProviderAccessGuard;
 import com.pawcare.publicapi.wallet.WalletService;
 import com.pawcare.publicapi.web.ApiException;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,19 +37,31 @@ class MarketplaceControllerTest {
     private MarketplaceController controller;
     private WalletService wallets;
     private ProviderAccessGuard providerAccess;
+    private ProviderDistanceService distances;
+    private ProviderViewService providerViews;
 
     @BeforeEach
     void setUp() {
         db = mock(JdbcTemplate.class);
         wallets = mock(WalletService.class);
         providerAccess = mock(ProviderAccessGuard.class);
+        distances = mock(ProviderDistanceService.class);
+        providerViews = mock(ProviderViewService.class);
         when(providerAccess.requireApprovedProvider(any())).thenReturn(Map.of("id", 8L, "status", "APPROVED", "is_active", 1));
-        controller = new MarketplaceController(db, wallets, mock(BookingWorkflowService.class),
-                mock(BookingWorkflowOutbox.class), mock(LocationService.class), mock(ProviderCoverService.class), providerAccess);
+        controller = new MarketplaceController(
+                db,
+                wallets,
+                mock(BookingWorkflowService.class),
+                mock(BookingWorkflowOutbox.class),
+                mock(LocationService.class),
+                mock(ProviderCoverService.class),
+                providerAccess,
+                distances,
+                providerViews);
     }
 
     @Test
-    void providerCatalogueExposesVisibleReviewMetricsAndCreationTime() {
+    void providerCatalogueExposesVisibleReviewMetricsViewTotalsAndCreationTime() {
         when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
 
         controller.providers(null);
@@ -53,28 +70,65 @@ class MarketplaceControllerTest {
         verify(db).queryForList(sql.capture(), any(Object[].class));
         assertTrue(sql.getValue().contains("r.is_visible = 1"));
         assertTrue(sql.getValue().contains("review_count"));
+        assertTrue(sql.getValue().contains("provider_views"));
         assertTrue(sql.getValue().contains("DATE_FORMAT(p.created_at"));
         assertTrue(sql.getValue().contains("p.cover_image_url"));
     }
 
     @Test
-    void nearestCatalogueUsesCustomerCoordinatesAndReturnsDistance() {
-        when(db.queryForList(anyString(), any(Object[].class))).thenAnswer(invocation -> {
-            String sql = invocation.getArgument(0, String.class);
-            if (sql.startsWith("SELECT latitude,longitude")) {
-                return List.of(Map.of("latitude", 10.7769, "longitude", 106.7009, "geocode_status", "RESOLVED"));
-            }
-            return List.of();
-        });
+    void nearestCatalogueSortsAcrossFullSetBeforePaginationAndPlacesNullDistancesLast() {
+        when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(
+                Map.of("id", 1L, "name", "Shop Xa", "created_at", "2026-12-01T10:00:00"),
+                Map.of("id", 2L, "name", "Shop Không Rõ", "created_at", "2026-12-05T10:00:00"),
+                Map.of("id", 3L, "name", "Shop Gần Nhất", "created_at", "2026-11-20T10:00:00"),
+                Map.of("id", 4L, "name", "Shop Trung Bình", "created_at", "2026-12-02T10:00:00")));
+        when(distances.resolveDistances(anyLong(), any())).thenReturn(
+                new ProviderDistanceService.DistanceBatchResult(
+                        "RESOLVED",
+                        Map.of(
+                                1L, new BigDecimal("8.50"),
+                                3L, new BigDecimal("1.20"),
+                                4L, new BigDecimal("3.40"))));
+
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute("pawcare.principal", customer());
+        MockHttpServletResponse response = new MockHttpServletResponse();
 
-        controller.providers(null, "NEAREST", 0, 20, request, new MockHttpServletResponse());
+        List<Map<String, Object>> page0 = controller.providers(null, "NEAREST", 0, 2, request, response);
+        List<Map<String, Object>> page1 = controller.providers(null, "NEAREST", 1, 2, request, response);
 
-        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(db, org.mockito.Mockito.times(2)).queryForList(sql.capture(), any(Object[].class));
-        assertTrue(sql.getAllValues().get(1).contains("distance_km"));
-        assertTrue(sql.getAllValues().get(1).contains("p.geocode_status='RESOLVED'"));
+        assertEquals("private, no-store", response.getHeader("Cache-Control"));
+        assertEquals(List.of(3L, 4L), page0.stream().map(r -> ((Number) r.get("id")).longValue()).toList());
+        assertEquals(new BigDecimal("1.20"), page0.get(0).get("distance_km"));
+        assertEquals(List.of(1L, 2L), page1.stream().map(r -> ((Number) r.get("id")).longValue()).toList());
+        assertNull(page1.get(1).get("distance_km"));
+    }
+
+    @Test
+    void unauthenticatedCatalogueStillWorksAndDoesNotLeakCustomerDistances() {
+        when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(
+                Map.of("id", 1L, "name", "Happy Pet", "created_at", "2026-12-01T10:00:00")));
+
+        List<Map<String, Object>> rows = controller.providers(
+                null, "NEAREST", 0, 20, new MockHttpServletRequest(), new MockHttpServletResponse());
+
+        assertEquals(1, rows.size());
+        assertNull(rows.get(0).get("distance_km"));
+        verify(distances, never()).resolveDistances(anyLong(), any());
+    }
+
+    @Test
+    void mostViewedProvidersRanksByViewsAndPadsWithZeroViewApprovedProviders() {
+        when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(
+                Map.of("id", 1L, "name", "Shop Chưa Xem", "view_count", 0L, "average_rating", 4.9, "created_at", "2026-12-01T10:00:00"),
+                Map.of("id", 2L, "name", "Shop Xem Nhiều Nhất", "view_count", 15L, "last_viewed_at", "2026-12-07T09:00:00", "average_rating", 4.5, "created_at", "2026-11-01T10:00:00"),
+                Map.of("id", 3L, "name", "Shop Xem Ít Hơn", "view_count", 4L, "last_viewed_at", "2026-12-06T09:00:00", "average_rating", 4.8, "created_at", "2026-11-15T10:00:00")));
+
+        List<Map<String, Object>> ranked = controller.mostViewedProviders(
+                0, 10, new MockHttpServletRequest(), new MockHttpServletResponse());
+
+        assertEquals(List.of(2L, 3L, 1L), ranked.stream().map(r -> ((Number) r.get("id")).longValue()).toList());
+        assertEquals(0L, ranked.get(2).get("view_count"));
     }
 
     @Test

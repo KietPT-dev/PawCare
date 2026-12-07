@@ -40,7 +40,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _providers = widget.api.list('/providers');
+    _providers = widget.api.list('/providers/most-viewed?size=10');
     _loadCareNotes();
     NotificationCenter.instance.ensureLoaded(
       widget.api,
@@ -63,7 +63,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _refresh() async {
-    setState(() => _providers = widget.api.list('/providers'));
+    setState(
+        () => _providers = widget.api.list('/providers/most-viewed?size=10'));
     await Future.wait([
       _providers,
       _loadCareNotes(),
@@ -511,9 +512,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-              // ── Gợi ý cho bạn ──
+              // ── Cửa hàng được xem nhiều ──
               SectionTitle(
-                'Gợi ý cho bạn',
+                'Cửa hàng được xem nhiều',
                 action: 'Xem tất cả',
                 onAction: _explore,
               ),

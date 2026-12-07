@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/network/api_messages.dart';
 import '../../../core/network/pawcare_api.dart';
+import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
 
@@ -75,11 +76,15 @@ class _AddressLocationScreenState extends State<AddressLocationScreen> {
         'province': province.text.trim()
       });
       final updated = Map<String, dynamic>.from(raw as Map);
+      CustomerDataRefresh.instance.invalidate(const [
+        CustomerResource.profile,
+        CustomerResource.providers,
+      ]);
       if (mounted) {
         widget.onUpdated(updated);
         setState(() => profile = updated);
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Đã lưu địa chỉ. PawCare đang xác định vị trí.')));
+            content: Text('Đã lưu địa chỉ. Khoảng cách tới cơ sở sẽ được cập nhật.')));
       }
     } catch (e) {
       if (mounted)
@@ -91,6 +96,10 @@ class _AddressLocationScreenState extends State<AddressLocationScreen> {
   }
 
   String _status() {
+    final hasSavedAddress =
+        '${profile['address'] ?? profile['addressLine1'] ?? ''}'
+            .trim()
+            .isNotEmpty;
     switch ('${profile['geocodeStatus'] ?? ''}') {
       case 'PENDING':
         return 'Đang xác định vị trí từ địa chỉ của bạn…';
@@ -103,7 +112,9 @@ class _AddressLocationScreenState extends State<AddressLocationScreen> {
       case 'FAILED':
         return 'Chưa thể xác định vị trí, vui lòng thử lại sau.';
       default:
-        return 'Chưa thiết lập địa chỉ.';
+        return hasSavedAddress
+            ? 'Đã lưu địa chỉ — bạn có thể lọc cơ sở Gần tôi.'
+            : 'Chưa thiết lập địa chỉ.';
     }
   }
 

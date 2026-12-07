@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/network/api_messages.dart';
 import '../../../core/network/pawcare_api.dart';
+import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/provider_cover.dart';
 import '../../../core/widgets/ui.dart';
@@ -22,6 +23,10 @@ class DiscoveryScreen extends StatefulWidget {
 
 class _DiscoveryScreenState extends State<DiscoveryScreen> {
   late Future<_DiscoveryData> _data;
+  _DiscoveryData? _cachedData;
+  bool _loadedNearestOnce = false;
+  int _seenProvidersVersion = 0;
+  int _seenProfileVersion = 0;
   late final TextEditingController _search;
   late final FocusNode _focus;
   Timer? _debounce;
@@ -30,6 +35,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   @override
   void initState() {
     super.initState();
+    _seenProvidersVersion =
+        CustomerDataRefresh.instance.version(CustomerResource.providers);
+    _seenProfileVersion =
+        CustomerDataRefresh.instance.version(CustomerResource.profile);
+    CustomerDataRefresh.instance.addListener(_onCustomerDataChanged);
     _search = TextEditingController(text: widget.state.query)
       ..addListener(_onInputMetaChanged);
     _focus = FocusNode()..addListener(_onInputMetaChanged);
@@ -44,6 +54,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
 
   @override
   void dispose() {
+    CustomerDataRefresh.instance.removeListener(_onCustomerDataChanged);
     widget.state.removeListener(_stateChanged);
     _search.removeListener(_onInputMetaChanged);
     _focus.removeListener(_onInputMetaChanged);
@@ -51,6 +62,22 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     _search.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _onCustomerDataChanged() {
+    final nextProviders =
+        CustomerDataRefresh.instance.version(CustomerResource.providers);
+    final nextProfile =
+        CustomerDataRefresh.instance.version(CustomerResource.profile);
+    if (nextProviders != _seenProvidersVersion ||
+        nextProfile != _seenProfileVersion) {
+      _seenProvidersVersion = nextProviders;
+      _seenProfileVersion = nextProfile;
+      _loadedNearestOnce = false;
+      if (mounted) {
+        setState(_reload);
+      }
+    }
   }
 
   void _onInputMetaChanged() {
@@ -77,8 +104,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   }
 
   Future<_DiscoveryData> _load(int token) async {
+    final isNearest = widget.state.filter == DiscoveryFilter.nearby;
     final values = await Future.wait([
-      widget.api.list(widget.state.filter == DiscoveryFilter.nearby
+      widget.api.list(isNearest
           ? '/providers?status=APPROVED&sort=NEAREST'
           : '/providers'),
       widget.api.list('/services'),
@@ -87,10 +115,16 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     if (token != _request) {
       throw StateError('stale discovery response');
     }
-    return _DiscoveryData(values[0], values[1], values[2]);
+    final result = _DiscoveryData(values[0], values[1], values[2]);
+    _cachedData = result;
+    if (isNearest) {
+      _loadedNearestOnce = true;
+    }
+    return result;
   }
 
   Future<void> _refresh() async {
+    _loadedNearestOnce = false;
     setState(_reload);
     try {
       await _data;
@@ -112,12 +146,25 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     widget.state.setQuery('');
   }
 
+  bool _profileHasAddress(Map<String, dynamic> profile) {
+    for (final key in const ['address', 'addressLine1', 'address_line1']) {
+      final raw = '${profile[key] ?? ''}'.trim();
+      if (raw.isNotEmpty && raw.toLowerCase() != 'to be completed') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _chooseFilter(DiscoveryFilter value) async {
+    if (value == widget.state.filter) {
+      return;
+    }
     if (value == DiscoveryFilter.nearby) {
       try {
         final raw = await widget.api.get('/auth/me');
         final profile = Map<String, dynamic>.from(raw as Map);
-        if ('${profile['geocodeStatus']}' != 'RESOLVED') {
+        if (!_profileHasAddress(profile)) {
           if (mounted) {
             _addressCta(profile);
           }
@@ -125,7 +172,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         }
         widget.state.setFilter(value);
         if (mounted) {
-          setState(_reload);
+          if (!_loadedNearestOnce || _cachedData == null) {
+            setState(_reload);
+          } else {
+            setState(() {});
+          }
         }
       } catch (_) {
         if (mounted) {
@@ -145,7 +196,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     }
     widget.state.setFilter(value);
     if (mounted) {
-      setState(_reload);
+      if (_cachedData == null) {
+        setState(_reload);
+      } else {
+        setState(() {});
+      }
     }
   }
 
@@ -153,9 +208,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     showDialog<void>(
         context: context,
         builder: (dialog) => AlertDialog(
-              title: const Text('Cần địa chỉ đã xác định vị trí'),
+              title: const Text('Cần địa chỉ để tính khoảng cách'),
               content: const Text(
-                  'Hãy cập nhật địa chỉ để PawCare tìm cơ sở gần bạn.'),
+                  'Hãy cập nhật địa chỉ của bạn để PawCare tính khoảng cách và lọc các cơ sở gần nhất.'),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(dialog),
@@ -167,7 +222,13 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                           builder: (_) => AddressLocationScreen(
                               api: widget.api,
                               profile: profile,
-                              onUpdated: (_) {})));
+                              onUpdated: (_) {
+                                _loadedNearestOnce = false;
+                                widget.state.setFilter(DiscoveryFilter.nearby);
+                                if (mounted) {
+                                  setState(_reload);
+                                }
+                              })));
                     },
                     child: const Text('Cập nhật địa chỉ'))
               ],
@@ -330,16 +391,24 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                 child: FutureBuilder<_DiscoveryData>(
                   future: _data,
                   builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
+                    if (snapshot.connectionState != ConnectionState.done &&
+                        _cachedData == null) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    if (snapshot.hasError) {
+                    if (snapshot.hasError && _cachedData == null) {
                       return _StateMessage(
                         text: ApiMessages.friendly(snapshot.error),
                         action: _refresh,
                       );
                     }
-                    final providers = _filtered(snapshot.data!);
+                    final activeData = snapshot.data ?? _cachedData!;
+                    final isRefreshing =
+                        snapshot.connectionState != ConnectionState.done;
+                    final providers = _filtered(activeData);
+                    final allUnresolvedInNearby =
+                        widget.state.filter == DiscoveryFilter.nearby &&
+                            providers.isNotEmpty &&
+                            providers.every((p) => _parseDistanceKm(p) == null);
                     return RefreshIndicator(
                       onRefresh: _refresh,
                       child: providers.isEmpty
@@ -354,23 +423,75 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                                 ),
                               ],
                             )
-                          : ListView.separated(
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              padding: const EdgeInsets.fromLTRB(
-                                20,
-                                10,
-                                20,
-                                116,
-                              ),
-                              itemCount: providers.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 14),
-                              itemBuilder: (_, index) => _ProviderCard(
-                                provider: providers[index],
-                                api: widget.api,
-                                reviews: snapshot.data!.reviews,
-                                services: snapshot.data!.services,
-                              ),
+                          : Column(
+                              children: [
+                                if (isRefreshing)
+                                  const LinearProgressIndicator(minHeight: 2),
+                                if (allUnresolvedInNearby && !isRefreshing)
+                                  Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(20, 8, 20, 2),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.teal
+                                            .withValues(alpha: isDark ? 0.16 : 0.08),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: AppColors.teal.withValues(
+                                            alpha: isDark ? 0.34 : 0.22,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.info_outline_rounded,
+                                            size: 16,
+                                            color: AppColors.teal,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              'Chưa xác định được khoảng cách lúc này. Danh sách cơ sở vẫn hiển thị đầy đủ.',
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: isDark
+                                                    ? const Color(0xFFC6DFE5)
+                                                    : const Color(0xFF1E4E4B),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                Expanded(
+                                  child: ListView.separated(
+                                    physics:
+                                        const AlwaysScrollableScrollPhysics(),
+                                    padding: const EdgeInsets.fromLTRB(
+                                      20,
+                                      10,
+                                      20,
+                                      116,
+                                    ),
+                                    itemCount: providers.length,
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(height: 14),
+                                    itemBuilder: (_, index) => _ProviderCard(
+                                      provider: providers[index],
+                                      api: widget.api,
+                                      reviews: activeData.reviews,
+                                      services: activeData.services,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                     );
                   },
@@ -390,6 +511,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     }
     if (widget.state.category != null) {
       parts.add(widget.state.category!);
+    }
+    if (widget.state.filter == DiscoveryFilter.nearby) {
+      parts.add('Gần tôi');
     }
     if (widget.state.filter == DiscoveryFilter.topRated) {
       parts.add('Đánh giá cao');
@@ -418,6 +542,19 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                     .contains(category),
               ));
     }).toList();
+    if (widget.state.filter == DiscoveryFilter.nearby) {
+      final indexed = rows.asMap().entries.toList();
+      indexed.sort((a, b) {
+        final da = _parseDistanceKm(a.value);
+        final db = _parseDistanceKm(b.value);
+        if (da == null && db == null) return a.key.compareTo(b.key);
+        if (da == null) return 1;
+        if (db == null) return -1;
+        final cmp = da.compareTo(db);
+        return cmp != 0 ? cmp : a.key.compareTo(b.key);
+      });
+      return indexed.map((entry) => entry.value).toList();
+    }
     if (widget.state.filter == DiscoveryFilter.topRated) {
       rows.sort(
         (a, b) =>
@@ -429,6 +566,17 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     }
     return rows;
   }
+}
+
+double? _parseDistanceKm(Map<String, dynamic> provider) {
+  final rawDistance = provider['distance_km'] ?? provider['distanceKm'];
+  final parsed = rawDistance is num
+      ? rawDistance.toDouble()
+      : double.tryParse('${rawDistance ?? ''}');
+  if (parsed == null || !parsed.isFinite || parsed < 0) {
+    return null;
+  }
+  return parsed;
 }
 
 class _DiscoveryData {
@@ -484,10 +632,10 @@ class _ProviderCard extends StatelessWidget {
 
     final cover = resolveProviderCoverUrl(api, provider);
     final coverAlignment = resolveProviderCoverAlignment(provider);
-    final rawDistance = provider['distance_km'] ?? provider['distanceKm'];
-    final distanceKm = rawDistance is num
-        ? rawDistance.toDouble()
-        : double.tryParse('${rawDistance ?? ''}');
+    final distanceKm = _parseDistanceKm(provider);
+    final distanceLabel = distanceKm != null
+        ? 'Cách bạn khoảng ${distanceKm.toStringAsFixed(1)} km'
+        : 'Chưa xác định khoảng cách';
 
     final areaText =
         '${provider['service_area'] ?? provider['address'] ?? ''}'.trim();
@@ -514,52 +662,13 @@ class _ProviderCard extends StatelessWidget {
                 SizedBox(
                   height: 142,
                   width: double.infinity,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ProviderCoverBanner(
-                        url: cover,
-                        height: 142,
-                        alignment: coverAlignment,
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(21),
-                        ),
-                      ),
-                      if (distanceKm != null)
-                        Positioned(
-                          top: 10,
-                          left: 10,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xBA0F172A),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.near_me_rounded,
-                                  size: 12,
-                                  color: Colors.white,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${distanceKm.toStringAsFixed(1)} km',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
+                  child: ProviderCoverBanner(
+                    url: cover,
+                    height: 142,
+                    alignment: coverAlignment,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(21),
+                    ),
                   ),
                 ),
                 Padding(
@@ -600,6 +709,41 @@ class _ProviderCard extends StatelessWidget {
                                 color: isDark
                                     ? const Color(0xFFCBD5E1)
                                     : const Color(0xFF475569),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Row(
+                        children: [
+                          Icon(
+                            distanceKm != null
+                                ? Icons.near_me_rounded
+                                : Icons.location_searching_rounded,
+                            size: 14,
+                            color: distanceKm != null
+                                ? AppColors.teal
+                                : (isDark
+                                    ? const Color(0xFF94A3B8)
+                                    : const Color(0xFF64748B)),
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              distanceLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: distanceKm != null
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: distanceKm != null
+                                    ? AppColors.teal
+                                    : (isDark
+                                        ? const Color(0xFF94A3B8)
+                                        : const Color(0xFF64748B)),
                               ),
                             ),
                           ),
