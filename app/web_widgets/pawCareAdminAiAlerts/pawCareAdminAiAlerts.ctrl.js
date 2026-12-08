@@ -32,16 +32,22 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
   };
   vm.go = function (token) { if (U.navigate) U.navigate(token); };
 
-  vm.formatScore = function (val) {
-    if (val === null || val === undefined || val === '') return 'Chưa có dữ liệu';
+  function hasNumericValue(val) {
+    if (val === null || val === undefined || typeof val === 'boolean') return false;
+    if (typeof val === 'string' && val.trim() === '') return false;
     var n = Number(val);
-    return isNaN(n) ? 'Chưa có dữ liệu' : n.toFixed(4);
+    return !isNaN(n) && isFinite(n);
+  }
+
+  vm.formatScore = function (val) {
+    if (!hasNumericValue(val)) return 'Chưa có dữ liệu';
+    return Number(val).toFixed(4);
   };
 
   vm.formatConfidence = function (val) {
-    if (val === null || val === undefined || val === '') return 'Chưa có dữ liệu';
-    var n = Number(val);
-    if (!isNaN(n)) return (n * 100).toFixed(1) + '%';
+    if (val === null || val === undefined) return 'Chưa có dữ liệu';
+    if (typeof val === 'string' && val.trim() === '') return 'Chưa có dữ liệu';
+    if (hasNumericValue(val)) return (Number(val) * 100).toFixed(1) + '%';
     return String(val);
   };
 
@@ -88,9 +94,9 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
     if (!item) return false;
     var explicit = String(item.confidence_level || item.confidenceLevel || '').toUpperCase();
     if (explicit === 'LOW') return true;
-    if (String(item.confidence || '').toUpperCase() === 'LOW') return true;
-    var confidence = Number(item.confidence);
-    return !isNaN(confidence) && confidence < 0.5;
+    if (typeof item.confidence === 'string' && item.confidence.trim().toUpperCase() === 'LOW') return true;
+    if (!hasNumericValue(item.confidence)) return false;
+    return Number(item.confidence) < 0.5;
   };
 
   vm.isHighLowConfidence = function (item) {

@@ -9,11 +9,14 @@ class ApiResponse {
     static RestApiResponse json(RestApiResponseBuilder responseBuilder,
                                 int status,
                                 Serializable body) {
+        Object normalized = (body instanceof Map && !(body instanceof LinkedHashMap))
+                ? new LinkedHashMap((Map) body)
+                : body
         return responseBuilder.with {
             withResponseStatus(status)
             withMediaType('application/json')
             withCharacterSet('UTF-8')
-            withResponse(new JsonBuilder(body).toString())
+            withResponse(new JsonBuilder(normalized).toString())
             build()
         }
     }

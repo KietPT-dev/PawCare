@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo } from 'react'
 import { api, rowsOf } from '../../shared/api'
-import { money, dateTime } from '../../shared/format'
-import { Empty, ErrorState, Loading, Metric, Status, Badge } from '../../shared/ui'
+import { money, dateTime, withdrawalStatusLabel } from '../../shared/format'
+import { Empty, ErrorState, Loading, Metric, Badge } from '../../shared/ui'
 import { Icons } from '../../shared/icons'
 
 const POPULAR_BANKS = [
@@ -173,8 +173,8 @@ export default function WalletPage({ token }) {
               tone="orange"
               label="Tiền đang phong tỏa"
               value={money(wallet.lockedBalance)}
-              hint="Bảo chứng an toàn trong ví Escrow"
-              trend={{ direction: 'neutral', text: 'Bảo vệ giao dịch' }}
+              hint="Đang giữ khóa cho lệnh rút tiền chờ duyệt / chờ chi trả"
+              trend={{ direction: 'neutral', text: 'Giữ khóa tạm thời' }}
             />
             <Metric
               icon={<Icons.Clock size={24} />}
@@ -421,24 +421,61 @@ export default function WalletPage({ token }) {
 
                 {withdrawals.length > 0 ? (
                   <div className="withdrawal-list">
-                    {withdrawals.map(x => (
-                      <div key={x.id} className="withdrawal-item">
-                        <div className="withdrawal-meta">
-                          <strong className="withdrawal-amount">
-                            {money(x.amount)}
-                          </strong>
-                          <span className="withdrawal-bank">
-                            {x.bank_name || 'Ngân hàng'}
-                          </span>
-                          <span className="withdrawal-date">
-                            {dateTime(x.created_at)}
-                          </span>
+                    {withdrawals.map(x => {
+                      const st = String(x.status || 'PENDING').toUpperCase()
+                      const tone =
+                        st === 'PAID'
+                          ? 'success'
+                          : st === 'APPROVED' || st === 'PROCESSING'
+                            ? 'info'
+                            : st === 'REJECTED' || st === 'FAILED'
+                              ? 'danger'
+                              : 'warning'
+                      const dotColor =
+                        tone === 'success'
+                          ? '#10B981'
+                          : tone === 'info'
+                            ? '#0EA5E9'
+                            : tone === 'danger'
+                              ? '#EF4444'
+                              : '#F59E0B'
+                      const ref = x.payout_reference || x.payoutReference
+                      const note = x.admin_note || x.adminNote
+                      const paidAt = x.paid_at || x.paidAt
+                      return (
+                        <div key={x.id} className="withdrawal-item">
+                          <div className="withdrawal-meta">
+                            <strong className="withdrawal-amount">
+                              {money(x.amount)}
+                            </strong>
+                            <span className="withdrawal-bank">
+                              {x.bank_name || x.bankName || 'Ngân hàng'}
+                              {(x.bank_account_no || x.bankAccountNo) ? ` · ${x.bank_account_no || x.bankAccountNo}` : ''}
+                            </span>
+                            <span className="withdrawal-date">
+                              Tạo: {dateTime(x.created_at || x.createdAt)}
+                              {paidAt ? ` · Chi trả: ${dateTime(paidAt)}` : ''}
+                            </span>
+                            {ref && (
+                              <span className="withdrawal-date">
+                                Mã đối soát: {ref}
+                              </span>
+                            )}
+                            {note && (
+                              <span className="withdrawal-date">
+                                Ghi chú: {note}
+                              </span>
+                            )}
+                          </div>
+                          <div className="withdrawal-status">
+                            <span className={`status-badge status-${tone}`} title={st}>
+                              <span className="status-dot" style={{ backgroundColor: dotColor }} />
+                              <span className="status-text">{withdrawalStatusLabel(st)}</span>
+                            </span>
+                          </div>
                         </div>
-                        <div className="withdrawal-status">
-                          <Status value={x.status || 'PENDING'} />
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 ) : (
                   <Empty

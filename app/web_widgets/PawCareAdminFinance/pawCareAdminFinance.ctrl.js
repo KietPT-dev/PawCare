@@ -12,6 +12,9 @@ function PawCareAdminFinanceCtrl($scope, $http) {
   vm.selected = null;
   vm.selectedLedger = null;
   vm.note = '';
+  vm.payoutReference = '';
+  vm.pendingDecision = '';
+  vm.saving = false;
 
   vm.withdrawalQuery = '';
   vm.ledgerQuery = '';
@@ -32,6 +35,30 @@ function PawCareAdminFinanceCtrl($scope, $http) {
   vm.formatDateTime = function (v) { return U.formatDateTime ? U.formatDateTime(v) : String(v || '—'); };
   vm.statusLabel = function (s) { return U.statusLabel ? U.statusLabel(s) : s; };
   vm.statusClass = function (s) { return U.statusClass ? U.statusClass(s) : 'pc-badge'; };
+  vm.withdrawalStatusLabel = function (s) {
+    var k = String(s || '').toUpperCase();
+    var map = {
+      PENDING: 'Chờ duyệt',
+      APPROVED: 'Đã duyệt · Chờ chi trả',
+      PROCESSING: 'Đang chuyển khoản',
+      PAID: 'Đã chi trả',
+      REJECTED: 'Đã từ chối · Hoàn ví',
+      FAILED: 'Chi trả thất bại · Hoàn ví'
+    };
+    return map[k] || vm.statusLabel(s);
+  };
+  vm.withdrawalStatusClass = function (s) {
+    var k = String(s || '').toUpperCase();
+    if (k === 'APPROVED' || k === 'PROCESSING') return 'pc-badge pc-badge--info';
+    if (k === 'PAID') return 'pc-badge pc-badge--success';
+    if (k === 'PENDING') return 'pc-badge pc-badge--warning';
+    if (k === 'REJECTED' || k === 'FAILED') return 'pc-badge pc-badge--danger';
+    return vm.statusClass(s);
+  };
+  vm.canProcessWithdrawal = function (w) {
+    var k = String((w && w.status) || '').toUpperCase();
+    return k === 'PENDING' || k === 'APPROVED' || k === 'PROCESSING';
+  };
   vm.errorText = function (r) { return U.errorText ? U.errorText(r, 'Không thể tải dữ liệu tài chính.') : 'Không thể tải dữ liệu.'; };
 
   function buildCharts() {
@@ -75,7 +102,8 @@ function PawCareAdminFinanceCtrl($scope, $http) {
       { label: 'Phí nền tảng (10%)', amount: Number(s.commission_revenue || 0), color: '#10B981' },
       { label: 'Tổng ví Provider', amount: Number(s.provider_wallets || 0), color: '#0B3557' },
       { label: 'Tổng ví User', amount: Number(s.user_wallets || 0), color: '#0891B2' },
-      { label: 'Rút tiền đã duyệt', amount: Number(s.approved_amount || 0), color: '#64748B' }
+      { label: 'Rút tiền đã duyệt (chờ chi trả)', amount: Number(s.approved_amount || 0), color: '#64748B' },
+      { label: 'Rút tiền đã chi trả (PAID)', amount: Number(s.paid_amount || 0), color: '#059669' }
     ];
     var maxFlow = flows.reduce(function (m, f) { return Math.max(m, f.amount); }, 1);
     vm.flowBars = flows.map(function (f) {
@@ -120,7 +148,7 @@ function PawCareAdminFinanceCtrl($scope, $http) {
     var wq = (vm.withdrawalQuery || '').toLowerCase().trim();
     vm.filteredWithdrawals = (vm.data.withdrawals || []).filter(function (w) {
       if (!wq) return true;
-      return [w.id, w.bonita_case_id, w.owner_name, w.bank_name, w.bank_account_no, w.bank_account_name]
+      return [w.id, w.bonita_case_id, w.payout_reference, w.owner_name, w.bank_name, w.bank_account_no, w.bank_account_name]
         .join(' ').toLowerCase().indexOf(wq) !== -1;
     });
     vm.pagedWithdrawals = U.paginate ? U.paginate(vm.filteredWithdrawals, vm.wPage, 10) : {
@@ -182,6 +210,7 @@ function PawCareAdminFinanceCtrl($scope, $http) {
   vm.open = function (w) {
     vm.selected = w;
     vm.note = w.admin_note || '';
+    vm.payoutReference = w.payout_reference || '';
     vm.pendingDecision = '';
     vm.saving = false;
   };
@@ -194,17 +223,30 @@ function PawCareAdminFinanceCtrl($scope, $http) {
     vm.pendingDecision = '';
   };
 
+  function decisionSuccessMessage(decision, id) {
+    var map = {
+      APPROVED: 'Đã duyệt lệnh rút #' + id + ' (số tiền vẫn giữ khóa để chờ chuyển khoản thủ công).',
+      REJECTED: 'Đã từ chối lệnh rút #' + id + ' và hoàn số dư về ví khả dụng.',
+      PROCESSING: 'Đã chuyển lệnh rút #' + id + ' sang trạng thái Đang chuyển khoản.',
+      PAID: 'Đã xác nhận chi trả & đối soát hoàn tất cho lệnh rút #' + id + '.',
+      FAILED: 'Đã đánh dấu chi trả thất bại cho lệnh rút #' + id + ' và hoàn số dư về ví khả dụng.'
+    };
+    return map[decision] || ('Đã cập nhật lệnh rút #' + id + '.');
+  }
+
   vm.decide = function (decision) {
     var targetDecision = decision || vm.pendingDecision;
-    if (!vm.selected || !targetDecision) return;
+    if (!vm.selected || !targetDecision || vm.saving) return;
+    var targetId = vm.selected.id;
     vm.saving = true;
     $http.put('/bonita/API/extension/finance', {
-      id: vm.selected.id,
+      id: targetId,
       decision: targetDecision,
-      admin_note: vm.note
+      admin_note: vm.note,
+      payout_reference: vm.payoutReference
     }).then(function () {
       vm.error = false;
-      vm.message = targetDecision === 'APPROVED' ? 'Đã xác nhận chuyển khoản.' : 'Đã từ chối và hoàn tiền vào ví.';
+      vm.message = decisionSuccessMessage(targetDecision, targetId);
       vm.selected = null;
       vm.pendingDecision = '';
       vm.load(true);

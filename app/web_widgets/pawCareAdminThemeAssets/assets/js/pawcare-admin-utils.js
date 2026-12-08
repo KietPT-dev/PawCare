@@ -202,6 +202,9 @@
     COMMISSION_FEE: { label: 'Phí nền tảng', tone: 'success' },
     PROVIDER_PAYOUT: { label: 'Payout Provider', tone: 'success' },
     WITHDRAWAL: { label: 'Rút tiền', tone: 'neutral' },
+    PROCESSING: { label: 'Đang chuyển khoản', tone: 'info' },
+    PAID: { label: 'Đã chi trả', tone: 'success' },
+    FAILED: { label: 'Chi trả thất bại', tone: 'danger' },
 
     // AI Risk & Operational Recommendations
     LOW: { label: 'Thấp (LOW)', tone: 'success' },

@@ -483,28 +483,128 @@ class PawcareService {
     }
 
     private Map listBookings(Map profile) {
-        String where = ''
+        List<String> conditions = []
         List values = []
         if (!isAdmin(profile)) {
             if (profile.role_code == 'CUSTOMER') {
-                where = 'b.customer_profile_id = ?'
+                conditions << 'b.customer_profile_id = ?'
                 values << profile.id
             } else if (profile.role_code == 'PROVIDER') {
-                where = 'p.owner_profile_id = ?'
+                conditions << 'p.owner_profile_id = ?'
                 values << profile.id
             } else {
                 throw new ApiException(403, 'You do not have permission to view bookings')
             }
         }
-        String status = query('status')
+
+        List<String> baseScopeConditions = new ArrayList<>(conditions)
+        List baseScopeValues = new ArrayList(values)
+
+        String status = query('status')?.trim()
         if (status) {
-            where += where ? ' AND b.status = ?' : 'b.status = ?'
-            values << status
+            conditions << 'b.status = ?'
+            values << status.toUpperCase()
         }
-        return listRows(
-                'bookings b JOIN providers p ON p.id = b.provider_id', where, values,
-                'b.*, p.name AS provider_name', 'b.id'
-        )
+
+        String bookingDate = query('date')?.trim()
+        if (bookingDate) {
+            if (!(bookingDate ==~ /\d{4}-\d{2}-\d{2}/)) {
+                throw new ApiException(400, 'date must use YYYY-MM-DD format')
+            }
+            conditions << 'DATE(b.booking_start) = ?'
+            values << bookingDate
+        }
+
+        Long prioritizedExactId = null
+        String rawQuery = query('q')?.trim()
+        if (rawQuery) {
+            String lowered = rawQuery.toLowerCase()
+            String likePattern = "%${lowered}%".toString()
+            if (lowered.startsWith('#') && lowered.substring(1).trim().isLong()) {
+                Long exactId = lowered.substring(1).trim().toLong()
+                conditions << 'b.id = ?'
+                values << exactId
+                prioritizedExactId = exactId
+            } else if (lowered.isLong()) {
+                Long exactId = lowered.toLong()
+                prioritizedExactId = exactId
+                conditions << '''(b.id = ? OR CAST(b.id AS CHAR) LIKE ? OR b.customer_profile_id = ?
+                    OR LOWER(p.name) LIKE ? OR LOWER(b.status) LIKE ?
+                    OR LOWER(COALESCE(b.customer_note, '')) LIKE ?
+                    OR LOWER(COALESCE(b.provider_note, '')) LIKE ?
+                    OR LOWER(COALESCE(u.full_name, '')) LIKE ?)'''
+                values.addAll([exactId, "%${lowered}%".toString(), exactId, likePattern, likePattern, likePattern, likePattern, likePattern])
+            } else {
+                conditions << '''(CAST(b.id AS CHAR) LIKE ?
+                    OR LOWER(p.name) LIKE ? OR LOWER(b.status) LIKE ?
+                    OR LOWER(COALESCE(b.customer_note, '')) LIKE ?
+                    OR LOWER(COALESCE(b.provider_note, '')) LIKE ?
+                    OR LOWER(COALESCE(u.full_name, '')) LIKE ?)'''
+                values.addAll([likePattern, likePattern, likePattern, likePattern, likePattern, likePattern])
+            }
+        }
+
+        String fromTables = '''bookings b
+            JOIN providers p ON p.id = b.provider_id
+            LEFT JOIN user_profiles u ON u.id = b.customer_profile_id'''
+        String whereSql = conditions.isEmpty() ? '' : (' WHERE ' + conditions.join(' AND '))
+        String baseWhereSql = baseScopeConditions.isEmpty() ? '' : (' WHERE ' + baseScopeConditions.join(' AND '))
+
+        Map statsRow = sql.firstRow("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN b.status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS completed,
+                   COALESCE(SUM(CASE WHEN b.status IN ('CANCELLED', 'REJECTED', 'DISPUTED', 'EXPIRED') THEN 1 ELSE 0 END), 0) AS cancelled_or_disputed,
+                   COALESCE(SUM(CASE WHEN b.status NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED', 'DISPUTED', 'EXPIRED') THEN 1 ELSE 0 END), 0) AS active,
+                   COALESCE(SUM(b.estimated_price), 0) AS total_amount
+            FROM ${fromTables}${whereSql}
+        """.toString(), values)
+
+        long total = (statsRow?.total ?: 0) as long
+        long scopeTotal = (conditions.size() == baseScopeConditions.size())
+                ? total
+                : ((sql.firstRow("SELECT COUNT(*) AS total FROM ${fromTables}${baseWhereSql}".toString(), baseScopeValues)?.total ?: 0) as long)
+
+        int requestedPage = Math.max(integerQuery('p', integerQuery('page', 0)), 0)
+        int count = Math.min(Math.max(integerQuery('c', integerQuery('size', 20)), 1), 100)
+        int totalPages = total > 0 ? (int) Math.ceil((total as double) / count) : 1
+        int effectivePage = total > 0 ? Math.min(requestedPage, totalPages - 1) : 0
+        int offset = effectivePage * count
+
+        List rowParams = new ArrayList(values)
+        String orderSql = 'ORDER BY b.id DESC'
+        if (prioritizedExactId != null) {
+            orderSql = 'ORDER BY (b.id = ?) DESC, b.id DESC'
+            rowParams << prioritizedExactId
+        }
+        rowParams << count
+        rowParams << offset
+
+        List rows = sql.rows("""
+            SELECT b.*, p.name AS provider_name, u.full_name AS customer_name
+            FROM ${fromTables}${whereSql}
+            ${orderSql}
+            LIMIT ? OFFSET ?
+        """.toString(), rowParams)
+
+        return [
+                page      : effectivePage,
+                count     : count,
+                total     : total,
+                scopeTotal: scopeTotal,
+                totalPages: totalPages,
+                from      : total > 0 ? (offset + 1) : 0,
+                to        : total > 0 ? (offset + rows.size()) : 0,
+                filtered  : (conditions.size() > baseScopeConditions.size()),
+                stats     : [
+                        total              : total,
+                        scopeTotal         : scopeTotal,
+                        active             : (statsRow?.active ?: 0) as long,
+                        completed          : (statsRow?.completed ?: 0) as long,
+                        cancelledOrDisputed: (statsRow?.cancelled_or_disputed ?: 0) as long,
+                        totalAmount        : statsRow?.total_amount ?: 0G
+                ],
+                data      : rows
+        ]
     }
 
     private Map createBooking(Map profile, Map body) {
@@ -1539,7 +1639,7 @@ class PawcareService {
         Map profile = requireProfile(currentProfile(false))
         if (!isAdmin(profile)) throw new ApiException(403, 'Admin permission is required')
         Long id = asLong(query('id'), 'id')
-        Map score = sql.firstRow('''SELECT s.id,s.aggregate_type,s.aggregate_id,s.model_name,s.model_version,s.risk_score,s.risk_level,
+        Map score = sql.firstRow('''SELECT s.id,s.aggregate_type,s.aggregate_id,s.model_name,s.model_version,s.risk_score,s.risk_level,s.confidence,
                    s.explanation_summary,s.feature_snapshot,s.scored_at,s.review_status,s.reviewer_profile_id,s.reviewed_at,s.reviewer_note,
                    CASE WHEN s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.booking_id IS NOT NULL THEN 'BOOKING_ESCROW_PAYMENT'
                         WHEN s.aggregate_type='PAYMENT_DEPOSIT' THEN 'WALLET_TOP_UP' ELSE NULL END AS payment_context,
@@ -1547,7 +1647,7 @@ class PawcareService {
             FROM ai_risk_scores s LEFT JOIN user_profiles reviewer ON reviewer.id=s.reviewer_profile_id
             LEFT JOIN payment_deposits deposit ON s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.id=s.aggregate_id WHERE s.id=?''', [id])
         if (score == null) throw new ApiException(404, 'AI risk score not found')
-        return score
+        return new LinkedHashMap(score)
     }
 
     private Map listAiRiskScores(String riskLevel, String reviewStatus, String type, int page, int size) {
@@ -1558,7 +1658,7 @@ class PawcareService {
         if (type) { where << 's.aggregate_type=?'; args << type.toUpperCase() }
         String clause = where.join(' AND ')
         Long total = sql.firstRow("SELECT COUNT(*) AS total FROM ai_risk_scores s WHERE ${clause}", args).total as Long
-        List rows = sql.rows('''SELECT s.id,s.aggregate_type,s.aggregate_id,s.model_name,s.model_version,s.risk_score,s.risk_level,
+        List rows = sql.rows('''SELECT s.id,s.aggregate_type,s.aggregate_id,s.model_name,s.model_version,s.risk_score,s.risk_level,s.confidence,
                    s.explanation_summary,s.scored_at,s.review_status,s.reviewer_profile_id,s.reviewed_at,s.reviewer_note,
                    CASE WHEN s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.booking_id IS NOT NULL THEN 'BOOKING_ESCROW_PAYMENT'
                         WHEN s.aggregate_type='PAYMENT_DEPOSIT' THEN 'WALLET_TOP_UP' ELSE NULL END AS payment_context,
@@ -1580,14 +1680,16 @@ class PawcareService {
         if (!(status in ['OPEN','REVIEWED','DISMISSED'])) throw new ApiException(400, 'Invalid review status')
         String note = body.reviewerNote == null ? null : body.reviewerNote.toString().trim()
         if (note != null && note.length() > 1000) throw new ApiException(400, 'reviewerNote must not exceed 1000 characters')
-        return sql.withTransaction {
+        Map outcome = null
+        sql.withTransaction {
             Map score = sql.firstRow('SELECT id,review_status FROM ai_risk_scores WHERE id=? FOR UPDATE', [id])
             if (score == null) throw new ApiException(404, 'AI risk score not found')
             if (status == 'OPEN') sql.executeUpdate('UPDATE ai_risk_scores SET review_status=?,reviewer_profile_id=NULL,reviewed_at=NULL,reviewer_note=? WHERE id=?', [status,note,id])
             else sql.executeUpdate('UPDATE ai_risk_scores SET review_status=?,reviewer_profile_id=?,reviewed_at=CURRENT_TIMESTAMP,reviewer_note=? WHERE id=?', [status,profile.id,note,id])
-            recordConversationAudit(profile.id as Long, 'AI_RISK_REVIEW', 'AI_RISK_SCORE', id, "oldStatus=${score.review_status};newStatus=${status}")
-            return [id:id,status:status,reviewer_note:note]
+            recordConversationAudit(profile.id as Long, 'AI_RISK_REVIEW', 'AI_RISK_SCORE', id, "oldStatus=${score.review_status};newStatus=${status}".toString())
+            outcome = [id:id,status:status,reviewer_note:note]
         }
+        return outcome
     }
 
     private Object handleAiOperationalRecommendations(String method) {
@@ -1697,7 +1799,8 @@ class PawcareService {
     private Map financeOverview(String type, String withdrawalStatus, String from, String to) {
         List<String> types = ['DEPOSIT', 'ESCROW_HOLD', 'ESCROW_RELEASE', 'COMMISSION_FEE', 'PROVIDER_PAYOUT', 'WITHDRAWAL']
         if (type && !(type.toUpperCase() in types)) throw new ApiException(400, 'Unknown ledger transaction type')
-        if (withdrawalStatus && !(withdrawalStatus.toUpperCase() in ['PENDING', 'APPROVED', 'REJECTED'])) {
+        List<String> allowedWithdrawalStatuses = ['PENDING', 'APPROVED', 'PROCESSING', 'PAID', 'REJECTED', 'FAILED']
+        if (withdrawalStatus && !(withdrawalStatus.toUpperCase() in allowedWithdrawalStatuses)) {
             throw new ApiException(400, 'Unknown withdrawal status')
         }
 
@@ -1723,7 +1826,10 @@ class PawcareService {
         String withdrawalRange = dateRange('wr.created_at', from, to, withdrawalSummaryArgs)
         Map withdrawalsSummary = sql.firstRow('''SELECT COALESCE(SUM(status = 'PENDING'),0) AS pending_count,
               COALESCE(SUM(CASE WHEN status = 'PENDING' THEN amount ELSE 0 END),0) AS pending_amount,
-              COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN amount ELSE 0 END),0) AS approved_amount
+              COALESCE(SUM(status IN ('APPROVED', 'PROCESSING')),0) AS awaiting_payout_count,
+              COALESCE(SUM(CASE WHEN status IN ('APPROVED', 'PROCESSING') THEN amount ELSE 0 END),0) AS approved_amount,
+              COALESCE(SUM(status = 'PAID'),0) AS paid_count,
+              COALESCE(SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END),0) AS paid_amount
             FROM withdrawal_requests wr WHERE 1=1 ''' + withdrawalRange, withdrawalSummaryArgs)
         String ledgerWhere = 'WHERE 1=1' + (type ? ' AND t.type = ?' : '') + transactionRange
         List ledgerArgs = type ? [type.toUpperCase()] : []
@@ -1740,8 +1846,12 @@ class PawcareService {
         List withdrawalArgs = withdrawalStatus ? [withdrawalStatus.toUpperCase()] : []
         withdrawalArgs.addAll(withdrawalSummaryArgs)
         List withdrawals = sql.rows('''
-            SELECT wr.id,wr.wallet_id,wr.amount,wr.bank_name,wr.bank_account_no,wr.bank_account_name,wr.bonita_case_id,wr.status,wr.admin_note,
-              DATE_FORMAT(wr.created_at, '%d/%m/%Y %H:%i') AS created_at, DATE_FORMAT(wr.reviewed_at, '%d/%m/%Y %H:%i') AS reviewed_at,
+            SELECT wr.id,wr.wallet_id,wr.amount,wr.bank_name,wr.bank_account_no,wr.bank_account_name,wr.bonita_case_id,wr.payout_reference,wr.status,wr.admin_note,
+              DATE_FORMAT(wr.created_at, '%d/%m/%Y %H:%i') AS created_at,
+              DATE_FORMAT(wr.reviewed_at, '%d/%m/%Y %H:%i') AS reviewed_at,
+              DATE_FORMAT(wr.processing_at, '%d/%m/%Y %H:%i') AS processing_at,
+              DATE_FORMAT(wr.paid_at, '%d/%m/%Y %H:%i') AS paid_at,
+              DATE_FORMAT(wr.failed_at, '%d/%m/%Y %H:%i') AS failed_at,
               w.owner_type, w.owner_id,
               COALESCE(up.full_name, pr.name) AS owner_name,
               COALESCE(up.email, pr.email) AS owner_email
@@ -1772,35 +1882,152 @@ class PawcareService {
 
     private Map decideWithdrawal(Map profile, Map body) {
         Long id = asLong(body.id, 'id')
-        String decision = requiredText(body.decision, 'decision').toUpperCase()
-        if (!(decision in ['APPROVED', 'REJECTED'])) throw new ApiException(400, 'decision must be APPROVED or REJECTED')
-        String note = body.admin_note?.toString()?.trim()
-        return sql.withTransaction {
+        Object rawDecision = body.decision != null ? body.decision : body.status
+        String decision = requiredText(rawDecision, 'decision').toUpperCase()
+        if (!(decision in ['APPROVED', 'REJECTED', 'PROCESSING', 'PAID', 'FAILED'])) {
+            throw new ApiException(400, 'decision must be APPROVED, REJECTED, PROCESSING, PAID, or FAILED')
+        }
+        String rawNote = (body.admin_note != null ? body.admin_note : body.adminNote)?.toString()?.trim()
+        String note = rawNote ? rawNote : null
+        String rawRef = (body.payout_reference != null ? body.payout_reference : body.payoutReference)?.toString()?.trim()
+        String payoutReference = rawRef ? rawRef : null
+
+        Map outcome = null
+        sql.withTransaction {
             Map wr = sql.firstRow('SELECT * FROM withdrawal_requests WHERE id = ? FOR UPDATE', [id])
             if (wr == null) throw new ApiException(404, 'Withdrawal request not found')
-            if (wr.status != 'PENDING') throw new ApiException(409, 'Withdrawal request has already been decided')
-            Map wallet = sql.firstRow('SELECT * FROM wallets WHERE id = ? FOR UPDATE', [wr.wallet_id])
-            BigDecimal amount = wr.amount as BigDecimal
-            BigDecimal available = wallet.available_balance as BigDecimal
-            BigDecimal locked = wallet.locked_balance as BigDecimal
-            if (locked < amount) throw new ApiException(409, 'Reserved withdrawal balance is inconsistent')
-            if (decision == 'APPROVED') {
-                sql.executeUpdate('UPDATE wallets SET locked_balance = locked_balance - ? WHERE id = ?', [amount, wallet.id])
-                sql.executeInsert('''INSERT INTO wallet_transactions
-                    (wallet_id, booking_id, type, amount, balance_before, balance_after, description)
-                    VALUES (?, NULL, 'WITHDRAWAL', ?, ?, ?, ?)''',
-                    [wallet.id, amount.negate(), locked, locked - amount, "Withdrawal approved and paid out, request #${id}"])
-            } else {
-                sql.executeUpdate('UPDATE wallets SET available_balance = available_balance + ?, locked_balance = locked_balance - ? WHERE id = ?', [amount, amount, wallet.id])
-                sql.executeInsert('''INSERT INTO wallet_transactions
-                    (wallet_id, booking_id, type, amount, balance_before, balance_after, description)
-                    VALUES (?, NULL, 'WITHDRAWAL', ?, ?, ?, ?)''',
-                    [wallet.id, amount, available, available + amount, "Withdrawal rejected; amount returned, request #${id}"])
+            String current = (wr.status ?: '').toString().toUpperCase()
+
+            // Idempotent retry: re-submitting the exact same decision never double-deducts or double-refunds.
+            if (current == decision) {
+                outcome = [success: true, id: id, status: current, idempotent: true]
+                return
             }
-            sql.executeUpdate('''UPDATE withdrawal_requests
-                SET status = ?, admin_note = ?, reviewed_by_profile_id = ?, reviewed_at = CURRENT_TIMESTAMP
-                WHERE id = ?''', [decision, note, profile.id, id])
-            [success: true, id: id, status: decision]
+
+            Map<String, List<String>> allowedTransitions = [
+                    PENDING   : ['APPROVED', 'REJECTED'],
+                    APPROVED  : ['PROCESSING', 'FAILED'],
+                    PROCESSING: ['PAID', 'FAILED']
+            ]
+            if (!(decision in (allowedTransitions[current] ?: []))) {
+                throw new ApiException(409, "Invalid withdrawal transition from ${current} to ${decision}".toString())
+            }
+
+            Map wallet = sql.firstRow('SELECT * FROM wallets WHERE id = ? FOR UPDATE', [wr.wallet_id])
+            if (wallet == null) throw new ApiException(404, 'Wallet not found')
+            if (hasTerminalWithdrawalLedgerEntry(wallet.id as Long, id)) {
+                throw new ApiException(409, "Withdrawal request #${id} already has a settlement/refund ledger entry and requires manual reconciliation".toString())
+            }
+
+            BigDecimal amount = (wr.amount as BigDecimal).setScale(2, java.math.RoundingMode.HALF_UP)
+            BigDecimal available = (wallet.available_balance as BigDecimal).setScale(2, java.math.RoundingMode.HALF_UP)
+            BigDecimal locked = (wallet.locked_balance as BigDecimal).setScale(2, java.math.RoundingMode.HALF_UP)
+            if (locked < amount) {
+                throw new ApiException(409, "Reserved locked balance is insufficient for withdrawal request #${id}".toString())
+            }
+
+            if (decision == 'APPROVED') {
+                // Keep funds locked in locked_balance until manual bank payout is reconciled as PAID.
+                sql.executeUpdate('''UPDATE withdrawal_requests
+                    SET status = 'APPROVED',
+                        admin_note = COALESCE(?, admin_note),
+                        reviewed_by_profile_id = ?,
+                        reviewed_at = CURRENT_TIMESTAMP
+                    WHERE id = ?''', [note, profile.id, id])
+                recordWithdrawalAuditAndNotification(profile.id as Long, wallet, id, amount, decision,
+                        "Yêu cầu rút tiền #${id} đã được duyệt và đang chờ chuyển khoản thủ công.".toString())
+            } else if (decision == 'REJECTED') {
+                sql.executeUpdate('UPDATE wallets SET available_balance = ?, locked_balance = ? WHERE id = ?',
+                        [available + amount, locked - amount, wallet.id])
+                sql.executeInsert('''INSERT INTO wallet_transactions
+                    (wallet_id, booking_id, type, amount, balance_before, balance_after, description)
+                    VALUES (?, NULL, 'WITHDRAWAL', ?, ?, ?, ?)''',
+                    [wallet.id, amount, available, available + amount, "Withdrawal rejected; amount returned, request #${id}".toString()])
+                sql.executeUpdate('''UPDATE withdrawal_requests
+                    SET status = 'REJECTED',
+                        admin_note = COALESCE(?, admin_note),
+                        reviewed_by_profile_id = ?,
+                        reviewed_at = CURRENT_TIMESTAMP
+                    WHERE id = ?''', [note, profile.id, id])
+                recordWithdrawalAuditAndNotification(profile.id as Long, wallet, id, amount, decision,
+                        "Yêu cầu rút tiền #${id} bị từ chối; số dư đã được hoàn lại vào ví.".toString())
+            } else if (decision == 'PROCESSING') {
+                String resolvedRef = payoutReference ?: (wr.payout_reference?.toString()?.trim() ?: "MANUAL-${id}".toString())
+                sql.executeUpdate('''UPDATE withdrawal_requests
+                    SET status = 'PROCESSING',
+                        payout_reference = ?,
+                        processing_at = CURRENT_TIMESTAMP,
+                        admin_note = COALESCE(?, admin_note)
+                    WHERE id = ?''', [resolvedRef, note, id])
+                recordWithdrawalAuditAndNotification(profile.id as Long, wallet, id, amount, decision,
+                        "Yêu cầu rút tiền #${id} đang chờ chuyển khoản và đối soát thủ công.".toString())
+            } else if (decision == 'PAID') {
+                sql.executeUpdate('UPDATE wallets SET locked_balance = ? WHERE id = ?',
+                        [locked - amount, wallet.id])
+                sql.executeInsert('''INSERT INTO wallet_transactions
+                    (wallet_id, booking_id, type, amount, balance_before, balance_after, description)
+                    VALUES (?, NULL, 'WITHDRAWAL', ?, ?, ?, ?)''',
+                    [wallet.id, amount.negate(), locked, locked - amount, "Withdrawal marked paid after manual reconciliation, request #${id}".toString()])
+                sql.executeUpdate('''UPDATE withdrawal_requests
+                    SET status = 'PAID',
+                        payout_reference = COALESCE(?, payout_reference),
+                        paid_at = CURRENT_TIMESTAMP,
+                        admin_note = COALESCE(?, admin_note)
+                    WHERE id = ?''', [payoutReference, note, id])
+                recordWithdrawalAuditAndNotification(profile.id as Long, wallet, id, amount, decision,
+                        "Yêu cầu rút tiền #${id} đã được chi trả và đối soát hoàn tất.".toString())
+            } else if (decision == 'FAILED') {
+                sql.executeUpdate('UPDATE wallets SET available_balance = ?, locked_balance = ? WHERE id = ?',
+                        [available + amount, locked - amount, wallet.id])
+                sql.executeInsert('''INSERT INTO wallet_transactions
+                    (wallet_id, booking_id, type, amount, balance_before, balance_after, description)
+                    VALUES (?, NULL, 'WITHDRAWAL', ?, ?, ?, ?)''',
+                    [wallet.id, amount, available, available + amount, "Withdrawal failed; amount returned, request #${id}".toString()])
+                sql.executeUpdate('''UPDATE withdrawal_requests
+                    SET status = 'FAILED',
+                        payout_reference = COALESCE(?, payout_reference),
+                        failed_at = CURRENT_TIMESTAMP,
+                        admin_note = COALESCE(?, admin_note)
+                    WHERE id = ?''', [payoutReference, note, id])
+                recordWithdrawalAuditAndNotification(profile.id as Long, wallet, id, amount, decision,
+                        "Yêu cầu rút tiền #${id} chi trả không thành công; số dư đã được hoàn lại vào ví.".toString())
+            }
+            outcome = [success: true, id: id, status: decision]
+        }
+        return outcome
+    }
+
+    private boolean hasTerminalWithdrawalLedgerEntry(Long walletId, Long requestId) {
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("(?i).*\\b(?:request\\s*#|yeu\\s*cau\\s*)${requestId}(?!\\d).*")
+        List<Map> existing = sql.rows(
+                "SELECT description FROM wallet_transactions WHERE wallet_id = ? AND type = 'WITHDRAWAL'",
+                [walletId])
+        return existing.any { Map row ->
+            String desc = (row.description ?: '').toString()
+            if (desc.toLowerCase().contains('reserved in locked balance')) return false
+            return pattern.matcher(desc).matches()
+        }
+    }
+
+    private void recordWithdrawalAuditAndNotification(Long actorProfileId, Map wallet, Long withdrawalId,
+                                                      BigDecimal amount, String decision, String message) {
+        try {
+            sql.executeInsert('''INSERT INTO audit_logs(actor_profile_id, action_type, entity_type, entity_id, details_json)
+                VALUES (?, ?, 'WITHDRAWAL', ?, CAST(? AS JSON))''',
+                    [actorProfileId, "WITHDRAWAL_${decision}".toString(), withdrawalId,
+                     JsonOutput.toJson([amount: amount.toPlainString(), decision: decision])])
+        } catch (Exception ignored) {}
+
+        Long ownerProfileId = null
+        String ownerType = (wallet.owner_type ?: '').toString()
+        if (ownerType == 'USER') {
+            ownerProfileId = wallet.owner_id as Long
+        } else if (ownerType == 'PROVIDER') {
+            Map provider = sql.firstRow('SELECT owner_profile_id FROM providers WHERE id = ?', [wallet.owner_id])
+            ownerProfileId = provider?.owner_profile_id as Long
+        }
+        if (ownerProfileId != null) {
+            notifyProfile(ownerProfileId, 'Cập nhật yêu cầu rút tiền', message, 'WITHDRAWAL', 'WITHDRAWAL', withdrawalId)
         }
     }
 

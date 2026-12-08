@@ -120,13 +120,13 @@
 
     <div class="pc-kpi-card">
       <div class="pc-kpi-top">
-        <span class="pc-kpi-label">Rút đã duyệt</span>
+        <span class="pc-kpi-label">Rút đã chi trả (PAID)</span>
         <span class="pc-kpi-icon pc-kpi-icon--success">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
         </span>
       </div>
-      <div class="pc-kpi-value pc-kpi-value--money">{{ctrl.money(ctrl.data.summary.approved_amount)}}</div>
-      <div class="pc-kpi-hint">Đã xác nhận chuyển khoản trong kỳ</div>
+      <div class="pc-kpi-value pc-kpi-value--money">{{ctrl.money(ctrl.data.summary.paid_amount)}}</div>
+      <div class="pc-kpi-hint">Đã duyệt chờ chi: {{ctrl.money(ctrl.data.summary.approved_amount)}} ({{ctrl.data.summary.awaiting_payout_count || 0}} lệnh)</div>
     </div>
 
     <div class="pc-kpi-card">
@@ -290,9 +290,12 @@
       </div>
 
       <select class="pc-select" ng-model="ctrl.filter.status" ng-change="ctrl.load()" aria-label="Lọc trạng thái rút tiền">
-        <option value="PENDING">Chờ duyệt</option>
-        <option value="APPROVED">Đã duyệt</option>
-        <option value="REJECTED">Đã từ chối</option>
+        <option value="PENDING">Chờ duyệt (PENDING)</option>
+        <option value="APPROVED">Đã duyệt · Chờ chi trả (APPROVED)</option>
+        <option value="PROCESSING">Đang chuyển khoản (PROCESSING)</option>
+        <option value="PAID">Đã chi trả (PAID)</option>
+        <option value="REJECTED">Đã từ chối (REJECTED)</option>
+        <option value="FAILED">Chi trả thất bại (FAILED)</option>
         <option value="">Tất cả trạng thái</option>
       </select>
     </div>
@@ -315,6 +318,7 @@
             <td style="white-space:nowrap;">{{ctrl.formatDateTime(w.created_at)}}</td>
             <td>
               <span class="pc-cell-primary pc-num">#{{w.id}}</span>
+              <span class="pc-cell-sub" ng-if="w.payout_reference">Ref: {{w.payout_reference}}</span>
               <span class="pc-cell-sub" ng-if="w.bonita_case_id">Case {{w.bonita_case_id}}</span>
             </td>
             <td>
@@ -326,10 +330,14 @@
               <span class="pc-cell-sub">{{w.bank_account_no}} · {{w.bank_account_name}}</span>
             </td>
             <td class="pc-text-right pc-num" style="color:#0B3557;font-size:14px;">{{ctrl.money(w.amount)}}</td>
-            <td><span ng-class="ctrl.statusClass(w.status)"><span class="pc-badge-dot"></span>{{ctrl.statusLabel(w.status)}}</span></td>
+            <td>
+              <span ng-class="ctrl.withdrawalStatusClass(w.status)"><span class="pc-badge-dot"></span>{{ctrl.withdrawalStatusLabel(w.status)}}</span>
+              <span class="pc-cell-sub" ng-if="w.paid_at">Chi trả: {{ctrl.formatDateTime(w.paid_at)}}</span>
+              <span class="pc-cell-sub" ng-if="!w.paid_at && w.reviewed_at">Duyệt: {{ctrl.formatDateTime(w.reviewed_at)}}</span>
+            </td>
             <td class="pc-text-right">
-              <button type="button" class="pc-btn pc-btn--primary pc-btn--sm" ng-if="w.status==='PENDING'" ng-click="ctrl.open(w)">Xử lý</button>
-              <button type="button" class="pc-btn pc-btn--sm" ng-if="w.status!=='PENDING'" ng-click="ctrl.open(w)">Chi tiết</button>
+              <button type="button" class="pc-btn pc-btn--primary pc-btn--sm" ng-if="ctrl.canProcessWithdrawal(w)" ng-click="ctrl.open(w)">Xử lý</button>
+              <button type="button" class="pc-btn pc-btn--sm" ng-if="!ctrl.canProcessWithdrawal(w)" ng-click="ctrl.open(w)">Chi tiết</button>
             </td>
           </tr>
         </tbody>
@@ -458,21 +466,55 @@
           </div>
           <div class="pc-desc-item">
             <div class="pc-desc-label">Trạng thái</div>
-            <div class="pc-desc-val"><span ng-class="ctrl.statusClass(ctrl.selected.status)"><span class="pc-badge-dot"></span>{{ctrl.statusLabel(ctrl.selected.status)}}</span></div>
+            <div class="pc-desc-val"><span ng-class="ctrl.withdrawalStatusClass(ctrl.selected.status)"><span class="pc-badge-dot"></span>{{ctrl.withdrawalStatusLabel(ctrl.selected.status)}}</span></div>
+          </div>
+          <div class="pc-desc-item" ng-if="ctrl.selected.reviewed_at">
+            <div class="pc-desc-label">Thời điểm duyệt</div>
+            <div class="pc-desc-val">{{ctrl.formatDateTime(ctrl.selected.reviewed_at)}}</div>
+          </div>
+          <div class="pc-desc-item" ng-if="ctrl.selected.processing_at">
+            <div class="pc-desc-label">Bắt đầu chi trả</div>
+            <div class="pc-desc-val">{{ctrl.formatDateTime(ctrl.selected.processing_at)}}</div>
+          </div>
+          <div class="pc-desc-item" ng-if="ctrl.selected.paid_at">
+            <div class="pc-desc-label">Hoàn tất chi trả</div>
+            <div class="pc-desc-val">{{ctrl.formatDateTime(ctrl.selected.paid_at)}}</div>
+          </div>
+          <div class="pc-desc-item" ng-if="ctrl.selected.failed_at">
+            <div class="pc-desc-label">Thời điểm lỗi</div>
+            <div class="pc-desc-val">{{ctrl.formatDateTime(ctrl.selected.failed_at)}}</div>
           </div>
         </div>
 
-        <label style="display:block;font-size:12.5px;font-weight:600;color:#0B3557;margin-bottom:6px;">Ghi chú Admin</label>
-        <textarea class="pc-textarea" ng-model="ctrl.note" ng-readonly="ctrl.selected.status !== 'PENDING'" placeholder="Nhập mã giao dịch ngân hàng hoặc lý do xử lý…"></textarea>
+        <div class="pc-alert" ng-if="ctrl.selected.status === 'PENDING'" style="background:#EFF6FF;border-color:#BFDBFE;color:#0B3557;margin-top:0;margin-bottom:12px;">
+          <span><strong>Bước 1 — Duyệt yêu cầu:</strong> Số tiền đang giữ khóa trong ví Provider. Bấm <em>Duyệt yêu cầu</em> chỉ xác nhận lệnh rút hợp lệ để chờ chuyển khoản thủ công, chưa trừ tiền khỏi số dư khóa.</span>
+        </div>
+        <div class="pc-alert" ng-if="ctrl.selected.status === 'APPROVED'" style="background:#EFF6FF;border-color:#BFDBFE;color:#0B3557;margin-top:0;margin-bottom:12px;">
+          <span><strong>Bước 2 — Chuyển khoản thủ công:</strong> Lệnh đã duyệt nhưng chưa chi trả (số tiền vẫn đang khóa). Bấm <em>Bắt đầu chi trả</em> khi tiến hành chuyển khoản ngân hàng.</span>
+        </div>
+        <div class="pc-alert" ng-if="ctrl.selected.status === 'PROCESSING'" style="background:#FFFBEB;border-color:#FDE68A;color:#92400E;margin-top:0;margin-bottom:12px;">
+          <span><strong>Bước 3 — Đối soát chi trả:</strong> Chỉ bấm <em>Xác nhận đã chi trả (PAID)</em> sau khi đã chuyển khoản ngân hàng thực tế thành công. Nếu chuyển khoản lỗi, chọn <em>Chi trả thất bại</em> để hoàn số dư về ví Provider.</span>
+        </div>
 
-        <div class="pc-alert" ng-if="ctrl.pendingDecision" ng-class="{'pc-alert--error': ctrl.pendingDecision === 'REJECTED'}" style="margin-top:12px;margin-bottom:0;flex-wrap:wrap;">
+        <div ng-if="ctrl.selected.status === 'APPROVED' || ctrl.selected.status === 'PROCESSING' || ctrl.selected.payout_reference" style="margin-bottom:12px;">
+          <label style="display:block;font-size:12.5px;font-weight:600;color:#0B3557;margin-bottom:6px;">Mã tham chiếu / Mã giao dịch ngân hàng (Payout Reference)</label>
+          <input type="text" class="pc-input" style="width:100%;" ng-model="ctrl.payoutReference" ng-readonly="!ctrl.canProcessWithdrawal(ctrl.selected)" placeholder="VD: VCB-20261208-9912 hoặc MANUAL-...">
+        </div>
+
+        <label style="display:block;font-size:12.5px;font-weight:600;color:#0B3557;margin-bottom:6px;">Ghi chú Admin</label>
+        <textarea class="pc-textarea" ng-model="ctrl.note" ng-readonly="!ctrl.canProcessWithdrawal(ctrl.selected)" placeholder="Nhập ghi chú xét duyệt, mã đối soát hoặc lý do từ chối / thất bại…"></textarea>
+
+        <div class="pc-alert" ng-if="ctrl.pendingDecision" ng-class="{'pc-alert--error': ctrl.pendingDecision === 'REJECTED' || ctrl.pendingDecision === 'FAILED'}" style="margin-top:12px;margin-bottom:0;flex-wrap:wrap;">
           <div style="flex:1;min-width:200px;">
-            <strong ng-if="ctrl.pendingDecision === 'APPROVED'">Xác nhận đã chuyển khoản đúng {{ctrl.money(ctrl.selected.amount)}} tới {{ctrl.selected.bank_account_no}}?</strong>
-            <strong ng-if="ctrl.pendingDecision === 'REJECTED'">Xác nhận từ chối lệnh rút và hoàn {{ctrl.money(ctrl.selected.amount)}} về ví?</strong>
+            <strong ng-if="ctrl.pendingDecision === 'APPROVED'">Xác nhận DUYỆT yêu cầu rút {{ctrl.money(ctrl.selected.amount)}} (tiền tiếp tục giữ khóa để chờ chuyển khoản thủ công)?</strong>
+            <strong ng-if="ctrl.pendingDecision === 'REJECTED'">Xác nhận TỪ CHỐI lệnh rút và mở khóa hoàn {{ctrl.money(ctrl.selected.amount)}} về ví khả dụng?</strong>
+            <strong ng-if="ctrl.pendingDecision === 'PROCESSING'">Xác nhận chuyển lệnh rút #{{ctrl.selected.id}} sang trạng thái ĐANG CHUYỂN KHOẢN (PROCESSING)?</strong>
+            <strong ng-if="ctrl.pendingDecision === 'PAID'">Xác nhận ĐÃ CHUYỂN KHOẢN THỰC TẾ {{ctrl.money(ctrl.selected.amount)}} tới STK {{ctrl.selected.bank_account_no}} và tất toán số dư khóa?</strong>
+            <strong ng-if="ctrl.pendingDecision === 'FAILED'">Xác nhận CHI TRẢ THẤT BẠI và mở khóa hoàn {{ctrl.money(ctrl.selected.amount)}} về ví khả dụng?</strong>
           </div>
           <div style="display:flex;gap:8px;">
             <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.cancelDecision()" ng-disabled="ctrl.saving">Hủy</button>
-            <button type="button" class="pc-btn pc-btn--sm" ng-class="ctrl.pendingDecision === 'REJECTED' ? 'pc-btn--danger' : 'pc-btn--primary'" ng-click="ctrl.decide()" ng-disabled="ctrl.saving">
+            <button type="button" class="pc-btn pc-btn--sm" ng-class="(ctrl.pendingDecision === 'REJECTED' || ctrl.pendingDecision === 'FAILED') ? 'pc-btn--danger' : 'pc-btn--primary'" ng-click="ctrl.decide()" ng-disabled="ctrl.saving">
               {{ctrl.saving ? 'Đang xử lý…' : 'Xác nhận'}}
             </button>
           </div>
@@ -482,7 +524,15 @@
         <button type="button" class="pc-btn" ng-click="ctrl.selected=null;ctrl.pendingDecision=''" ng-disabled="ctrl.saving">Đóng</button>
         <div style="display:flex;gap:8px;flex-wrap:wrap;" ng-if="ctrl.selected.status === 'PENDING' && !ctrl.pendingDecision">
           <button type="button" class="pc-btn pc-btn--danger" ng-click="ctrl.chooseDecision('REJECTED')" ng-disabled="ctrl.saving">Từ chối · hoàn ví</button>
-          <button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.chooseDecision('APPROVED')" ng-disabled="ctrl.saving">Xác nhận đã chuyển khoản</button>
+          <button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.chooseDecision('APPROVED')" ng-disabled="ctrl.saving">Duyệt yêu cầu (chờ chi trả)</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;" ng-if="ctrl.selected.status === 'APPROVED' && !ctrl.pendingDecision">
+          <button type="button" class="pc-btn pc-btn--danger" ng-click="ctrl.chooseDecision('FAILED')" ng-disabled="ctrl.saving">Hủy chi trả · hoàn ví</button>
+          <button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.chooseDecision('PROCESSING')" ng-disabled="ctrl.saving">Bắt đầu chi trả (PROCESSING)</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;" ng-if="ctrl.selected.status === 'PROCESSING' && !ctrl.pendingDecision">
+          <button type="button" class="pc-btn pc-btn--danger" ng-click="ctrl.chooseDecision('FAILED')" ng-disabled="ctrl.saving">Chi trả thất bại · hoàn ví</button>
+          <button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.chooseDecision('PAID')" ng-disabled="ctrl.saving">Xác nhận đã chi trả (PAID)</button>
         </div>
       </div>
     </div>

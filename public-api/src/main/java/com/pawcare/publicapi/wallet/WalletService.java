@@ -313,48 +313,131 @@ public class WalletService {
     @Transactional
     public Map<String, Object> decideWithdrawal(CurrentPrincipal principal, long id, WithdrawalDecisionRequest request) {
         requireAdmin(principal);
-        String decision = clean(request.status()).toUpperCase(Locale.ROOT);
-        if (!List.of("APPROVED", "REJECTED", "PROCESSING", "PAID", "FAILED").contains(decision)) throw new ApiException(400, "Unsupported withdrawal status");
+        String rawDecision = request == null ? null : clean(request.status());
+        if (blank(rawDecision)) throw new ApiException(400, "Withdrawal status is required");
+        String decision = rawDecision.toUpperCase(Locale.ROOT);
+        if (!List.of("APPROVED", "REJECTED", "PROCESSING", "PAID", "FAILED").contains(decision)) {
+            throw new ApiException(400, "Unsupported withdrawal status");
+        }
         Map<String, Object> withdrawal = one("SELECT * FROM withdrawal_requests WHERE id=? FOR UPDATE", id);
         if (withdrawal == null) throw new ApiException(404, "Withdrawal request not found");
-        String current = String.valueOf(withdrawal.get("status"));
-        Map<String, Object> wallet = lockWalletById(((Number) withdrawal.get("wallet_id")).longValue());
-        BigDecimal amount = money((BigDecimal) withdrawal.get("amount"));
-        BigDecimal locked = money((BigDecimal) wallet.get("locked_balance"));
-        if (locked.compareTo(amount) < 0) throw new IllegalStateException("Withdrawal ledger is inconsistent for request " + id);
-        if ("APPROVED".equals(decision) && "PENDING".equals(current)) {
-            db.update("UPDATE withdrawal_requests SET status='APPROVED',admin_note=?,reviewed_by_profile_id=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?", clean(request.adminNote()), principal.profileId(), id);
-            auditWithdrawal(principal.profileId(), id, amount, decision);
-            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " đã được duyệt và đang chờ xử lý thủ công.");
-        } else if ("REJECTED".equals(decision) && "PENDING".equals(current)) {
-            BigDecimal available = money((BigDecimal) wallet.get("available_balance"));
-            db.update("UPDATE wallets SET locked_balance=?,available_balance=? WHERE id=?", locked.subtract(amount), available.add(amount), wallet.get("id"));
-            transaction(wallet, null, "WITHDRAWAL", amount, available, available.add(amount), "Withdrawal rejected; amount returned, request #" + id);
-            db.update("UPDATE withdrawal_requests SET status='REJECTED',admin_note=?,reviewed_by_profile_id=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?", clean(request.adminNote()), principal.profileId(), id);
-            auditWithdrawal(principal.profileId(), id, amount, decision);
-            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " bị từ chối; số dư đã được hoàn lại vào ví.");
-        } else if ("PROCESSING".equals(decision) && "APPROVED".equals(current)) {
-            PayoutProvider.PayoutSubmission submitted = payoutProvider.submit(new PayoutProvider.PayoutInstruction(id, amount));
-            db.update("UPDATE withdrawal_requests SET status='PROCESSING',payout_reference=?,processing_at=CURRENT_TIMESTAMP,admin_note=COALESCE(?,admin_note) WHERE id=?", submitted.reference(), clean(request.adminNote()), id);
-            auditWithdrawal(principal.profileId(), id, amount, decision);
-            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " đang chờ đối soát thủ công.");
-        } else if ("PAID".equals(decision) && "PROCESSING".equals(current)) {
-            db.update("UPDATE wallets SET locked_balance=? WHERE id=?", locked.subtract(amount), wallet.get("id"));
-            transaction(wallet, null, "WITHDRAWAL", amount.negate(), locked, locked.subtract(amount), "Withdrawal marked paid after manual reconciliation, request #" + id);
-            db.update("UPDATE withdrawal_requests SET status='PAID',payout_reference=COALESCE(?,payout_reference),paid_at=CURRENT_TIMESTAMP WHERE id=?", clean(request.payoutReference()), id);
-            auditWithdrawal(principal.profileId(), id, amount, decision);
-            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " đã được đánh dấu đã chi trả.");
-        } else if ("FAILED".equals(decision) && "PROCESSING".equals(current)) {
-            BigDecimal available = money((BigDecimal) wallet.get("available_balance"));
-            db.update("UPDATE wallets SET locked_balance=?,available_balance=? WHERE id=?", locked.subtract(amount), available.add(amount), wallet.get("id"));
-            transaction(wallet, null, "WITHDRAWAL", amount, available, available.add(amount), "Withdrawal failed; amount returned, request #" + id);
-            db.update("UPDATE withdrawal_requests SET status='FAILED',payout_reference=COALESCE(?,payout_reference),failed_at=CURRENT_TIMESTAMP,admin_note=COALESCE(?,admin_note) WHERE id=?", clean(request.payoutReference()), clean(request.adminNote()), id);
-            auditWithdrawal(principal.profileId(), id, amount, decision);
-            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " không thành công; số dư đã được hoàn lại vào ví.");
-        } else {
+        String current = String.valueOf(withdrawal.get("status")).toUpperCase(Locale.ROOT);
+
+        // Idempotent retry: re-submitting the already-applied state never mutates balances or duplicates ledger rows.
+        if (current.equals(decision)) {
+            Map<String, Object> idempotentResult = new LinkedHashMap<>();
+            idempotentResult.put("success", true);
+            idempotentResult.put("id", id);
+            idempotentResult.put("status", current);
+            idempotentResult.put("idempotent", true);
+            return idempotentResult;
+        }
+
+        if (!isValidWithdrawalTransition(current, decision)) {
             throw new ApiException(409, "Invalid withdrawal transition from " + current + " to " + decision);
         }
+
+        Map<String, Object> wallet = lockWalletById(((Number) withdrawal.get("wallet_id")).longValue());
+        if (wallet == null) throw new ApiException(404, "Wallet not found for withdrawal request");
+        long walletId = ((Number) wallet.get("id")).longValue();
+        if (hasTerminalWithdrawalLedgerEntry(walletId, id)) {
+            throw new ApiException(409,
+                    "Withdrawal request #" + id + " already has a settlement/refund ledger entry and requires manual reconciliation");
+        }
+
+        BigDecimal amount = money((BigDecimal) withdrawal.get("amount"));
+        BigDecimal locked = money((BigDecimal) wallet.get("locked_balance"));
+        if (locked.compareTo(amount) < 0) {
+            throw new ApiException(409, "Reserved locked balance is insufficient for withdrawal request #" + id);
+        }
+
+        String adminNote = clean(request.adminNote());
+        if (blank(adminNote)) adminNote = null;
+        String suppliedRef = clean(request.payoutReference());
+        if (blank(suppliedRef)) suppliedRef = null;
+
+        if ("APPROVED".equals(decision)) {
+            db.update(
+                    "UPDATE withdrawal_requests SET status='APPROVED',admin_note=COALESCE(?,admin_note),reviewed_by_profile_id=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?",
+                    adminNote, principal.profileId(), id);
+            auditWithdrawal(principal.profileId(), id, amount, decision);
+            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " đã được duyệt và đang chờ chuyển khoản thủ công.");
+        } else if ("REJECTED".equals(decision)) {
+            BigDecimal available = money((BigDecimal) wallet.get("available_balance"));
+            db.update("UPDATE wallets SET locked_balance=?,available_balance=? WHERE id=?",
+                    locked.subtract(amount), available.add(amount), walletId);
+            transaction(wallet, null, "WITHDRAWAL", amount, available, available.add(amount),
+                    "Withdrawal rejected; amount returned, request #" + id);
+            db.update(
+                    "UPDATE withdrawal_requests SET status='REJECTED',admin_note=COALESCE(?,admin_note),reviewed_by_profile_id=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?",
+                    adminNote, principal.profileId(), id);
+            auditWithdrawal(principal.profileId(), id, amount, decision);
+            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " bị từ chối; số dư đã được hoàn lại vào ví.");
+        } else if ("PROCESSING".equals(decision)) {
+            String reference = suppliedRef;
+            if (reference == null) {
+                Object existingRef = withdrawal.get("payout_reference");
+                if (existingRef != null && !String.valueOf(existingRef).isBlank()) {
+                    reference = String.valueOf(existingRef).trim();
+                } else {
+                    PayoutProvider.PayoutSubmission submitted =
+                            payoutProvider.submit(new PayoutProvider.PayoutInstruction(id, amount));
+                    reference = submitted.reference();
+                }
+            }
+            db.update(
+                    "UPDATE withdrawal_requests SET status='PROCESSING',payout_reference=?,processing_at=CURRENT_TIMESTAMP,admin_note=COALESCE(?,admin_note) WHERE id=?",
+                    reference, adminNote, id);
+            auditWithdrawal(principal.profileId(), id, amount, decision);
+            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " đang chờ chuyển khoản và đối soát thủ công.");
+        } else if ("PAID".equals(decision)) {
+            db.update("UPDATE wallets SET locked_balance=? WHERE id=?", locked.subtract(amount), walletId);
+            transaction(wallet, null, "WITHDRAWAL", amount.negate(), locked, locked.subtract(amount),
+                    "Withdrawal marked paid after manual reconciliation, request #" + id);
+            db.update(
+                    "UPDATE withdrawal_requests SET status='PAID',payout_reference=COALESCE(?,payout_reference),paid_at=CURRENT_TIMESTAMP,admin_note=COALESCE(?,admin_note) WHERE id=?",
+                    suppliedRef, adminNote, id);
+            auditWithdrawal(principal.profileId(), id, amount, decision);
+            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " đã được chi trả và đối soát hoàn tất.");
+        } else if ("FAILED".equals(decision)) {
+            BigDecimal available = money((BigDecimal) wallet.get("available_balance"));
+            db.update("UPDATE wallets SET locked_balance=?,available_balance=? WHERE id=?",
+                    locked.subtract(amount), available.add(amount), walletId);
+            transaction(wallet, null, "WITHDRAWAL", amount, available, available.add(amount),
+                    "Withdrawal failed; amount returned, request #" + id);
+            db.update(
+                    "UPDATE withdrawal_requests SET status='FAILED',payout_reference=COALESCE(?,payout_reference),failed_at=CURRENT_TIMESTAMP,admin_note=COALESCE(?,admin_note) WHERE id=?",
+                    suppliedRef, adminNote, id);
+            auditWithdrawal(principal.profileId(), id, amount, decision);
+            notifyWithdrawal(wallet, id, "Yêu cầu rút tiền #" + id + " chi trả không thành công; số dư đã được hoàn lại vào ví.");
+        }
         return Map.of("success", true, "id", id, "status", decision);
+    }
+
+    private static boolean isValidWithdrawalTransition(String current, String decision) {
+        return switch (current) {
+            case "PENDING" -> "APPROVED".equals(decision) || "REJECTED".equals(decision);
+            case "APPROVED" -> "PROCESSING".equals(decision) || "FAILED".equals(decision);
+            case "PROCESSING" -> "PAID".equals(decision) || "FAILED".equals(decision);
+            default -> false;
+        };
+    }
+
+    private boolean hasTerminalWithdrawalLedgerEntry(long walletId, long requestId) {
+        Pattern requestRefPattern = Pattern.compile(
+                "(?i).*\\b(?:request\\s*#|yeu\\s*cau\\s*)" + requestId + "(?!\\d).*");
+        for (Map<String, Object> row : db.queryForList(
+                "SELECT description FROM wallet_transactions WHERE wallet_id=? AND type='WITHDRAWAL'", walletId)) {
+            String desc = row.get("description") == null ? "" : String.valueOf(row.get("description"));
+            String lower = desc.toLowerCase(Locale.ROOT);
+            if (lower.contains("reserved in locked balance")) {
+                continue;
+            }
+            if (requestRefPattern.matcher(desc).matches()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void auditWithdrawal(long actor, long id, BigDecimal amount, String decision) {

@@ -8,16 +8,16 @@ export function Status({ value }) {
   let tone = 'neutral'
   let dotColor = '#64748B'
 
-  if (['CONFIRMED', 'COMPLETED', 'APPROVED', 'AVAILABLE'].includes(v)) {
+  if (['CONFIRMED', 'COMPLETED', 'APPROVED', 'AVAILABLE', 'PAID'].includes(v)) {
     tone = 'success'
     dotColor = '#10B981'
   } else if (['PENDING_APPROVAL', 'PENDING', 'SERVICE_DONE', 'BOOKED'].includes(v)) {
     tone = 'warning'
     dotColor = '#F59E0B'
-  } else if (['CHECKED_IN', 'IN_SERVICE', 'IN_PROGRESS'].includes(v)) {
+  } else if (['CHECKED_IN', 'IN_SERVICE', 'IN_PROGRESS', 'PROCESSING'].includes(v)) {
     tone = 'info'
     dotColor = '#0EA5E9'
-  } else if (['REJECTED', 'CANCELLED', 'BLOCKED'].includes(v)) {
+  } else if (['REJECTED', 'CANCELLED', 'BLOCKED', 'FAILED'].includes(v)) {
     tone = 'danger'
     dotColor = '#EF4444'
   } else if (['DISPUTED'].includes(v)) {

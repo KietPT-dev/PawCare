@@ -6,7 +6,7 @@
       <p class="pc-page-desc">Theo dõi lịch hẹn toàn hệ thống, tra cứu thời gian chăm sóc và cập nhật trạng thái xử lý khi cần điều phối.</p>
     </div>
     <div class="pc-page-actions">
-      <button type="button" class="pc-btn" ng-click="ctrl.load()" ng-disabled="ctrl.loading">
+      <button type="button" class="pc-btn" ng-click="ctrl.load(false)" ng-disabled="ctrl.loading">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" ng-style="ctrl.loading ? {'animation':'pc-spin 0.7s linear infinite'} : {}"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
         <span>{{ctrl.loading ? 'Đang tải…' : 'Làm mới'}}</span>
       </button>
@@ -18,11 +18,16 @@
     <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.message=''">Đóng</button>
   </div>
 
+  <!-- Scope description for KPI cards -->
+  <div class="pc-section-label" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+    <span>{{ctrl.hasActiveFilter ? ('Thống kê theo bộ lọc đang áp dụng (' + ctrl.stats.total + ' / ' + ctrl.stats.scopeTotal + ' booking toàn hệ thống)') : ('Thống kê thực tế trên toàn bộ dữ liệu hệ thống (' + ctrl.stats.total + ' booking)')}}</span>
+  </div>
+
   <!-- Summary KPIs -->
   <section class="pc-kpi-grid">
     <div class="pc-kpi-card">
       <div class="pc-kpi-top">
-        <span class="pc-kpi-label">Tổng Booking</span>
+        <span class="pc-kpi-label">{{ctrl.hasActiveFilter ? 'Tổng Booking (theo lọc)' : 'Tổng Booking'}}</span>
         <span class="pc-kpi-icon pc-kpi-icon--blue">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
         </span>
@@ -39,7 +44,7 @@
         </span>
       </div>
       <div class="pc-kpi-value">{{ctrl.stats.active}}</div>
-      <div class="pc-kpi-hint">Chờ duyệt, Đã xác nhận, Check-in, Đang làm</div>
+      <div class="pc-kpi-hint">Chờ thanh toán/duyệt, Xác nhận, Check-in, Đang làm</div>
     </div>
 
     <div class="pc-kpi-card">
@@ -61,7 +66,7 @@
         </span>
       </div>
       <div class="pc-kpi-value">{{ctrl.stats.cancelledOrDisputed}}</div>
-      <div class="pc-kpi-hint">Cần theo dõi &amp; hoàn tiền nếu có</div>
+      <div class="pc-kpi-hint">Hủy, từ chối, quá hạn hoặc đang tranh chấp</div>
     </div>
   </section>
 
@@ -72,7 +77,7 @@
         <span class="pc-search-icon">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </span>
-        <input type="text" class="pc-input" ng-model="ctrl.query" ng-change="ctrl.applyFilter(true)" placeholder="Tìm mã #ID, tên Provider, ghi chú…">
+        <input type="text" class="pc-input" ng-model="ctrl.query" ng-change="ctrl.onQueryChange()" placeholder="Tìm mã #ID, tên Provider, khách hàng, ghi chú…">
         <button type="button" class="pc-search-clear" ng-if="ctrl.query" ng-click="ctrl.query='';ctrl.applyFilter(true)">×</button>
       </div>
 
@@ -80,6 +85,7 @@
 
       <select class="pc-select" ng-model="ctrl.statusFilter" ng-change="ctrl.applyFilter(true)" aria-label="Lọc trạng thái Booking">
         <option value="">Tất cả trạng thái</option>
+        <option value="PENDING_PAYMENT">PENDING_PAYMENT · Chờ thanh toán</option>
         <option value="PENDING">PENDING · Chờ xử lý</option>
         <option value="PENDING_APPROVAL">PENDING_APPROVAL · Chờ Provider duyệt</option>
         <option value="CONFIRMED">CONFIRMED · Đã xác nhận</option>
@@ -90,9 +96,16 @@
         <option value="DISPUTED">DISPUTED · Tranh chấp</option>
         <option value="CANCELLED">CANCELLED · Đã hủy</option>
         <option value="REJECTED">REJECTED · Đã từ chối</option>
+        <option value="EXPIRED">EXPIRED · Quá hạn duyệt</option>
       </select>
 
-      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.query || ctrl.dateFilter || ctrl.statusFilter" ng-click="ctrl.clearFilters()">Xóa lọc</button>
+      <select class="pc-select" ng-model="ctrl.pageSize" ng-change="ctrl.onPageSizeChange()" aria-label="Số dòng mỗi trang">
+        <option ng-value="15">15 / trang</option>
+        <option ng-value="30">30 / trang</option>
+        <option ng-value="50">50 / trang</option>
+      </select>
+
+      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.hasActiveFilter" ng-click="ctrl.clearFilters()">Xóa lọc</button>
     </div>
 
     <div class="pc-loading" ng-if="ctrl.loading">
@@ -114,24 +127,24 @@
           </tr>
         </thead>
         <tbody>
-          <tr ng-repeat="b in ctrl.paged.items">
+          <tr ng-repeat="b in ctrl.paged.items track by b.id">
             <td>
               <span class="pc-cell-primary pc-num">#{{b.id}}</span>
               <span class="pc-cell-sub">Tạo: {{ctrl.formatDateOnly(b.created_at)}}</span>
             </td>
             <td>
               <span class="pc-cell-primary">{{b.provider_name || '—'}}</span>
-              <span class="pc-cell-sub">Customer #{{b.customer_profile_id || '—'}} · Pet #{{b.pet_id || '—'}}</span>
+              <span class="pc-cell-sub">{{b.customer_name ? (b.customer_name + ' (#' + b.customer_profile_id + ')') : ('Customer #' + (b.customer_profile_id || '—'))}} · Pet #{{b.pet_id || '—'}}</span>
             </td>
             <td style="white-space:nowrap;">
               <span class="pc-cell-primary">{{ctrl.formatDateTime(b.booking_start)}}</span>
-              <span class="pc-cell-sub" ng-if="b.booking_end">Kết thúc: {{ctrl.formatTimeOnly(b.booking_end) || ctrl.formatDateTime(b.booking_end)}}</span>
+              <span class="pc-cell-sub" ng-if="b.booking_end">Kết thúc: {{ctrl.formatTimeOnly(b.booking_end) || ctrl.formatDateTime(ctrl.booking_end)}}</span>
             </td>
             <td class="pc-text-right pc-num">{{ctrl.money(b.estimated_price)}}</td>
             <td><span ng-class="ctrl.statusClass(b.status)"><span class="pc-badge-dot"></span>{{ctrl.statusLabel(b.status)}}</span></td>
             <td>
               <div style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
-                <select class="pc-select pc-select--sm" ng-model="b.nextStatus" ng-options="s for s in ctrl.statuses" aria-label="Chọn trạng thái mới"></select>
+                <select class="pc-select pc-select--sm" ng-model="b.nextStatus" ng-options="s for s in ctrl.statusesForRow(b)" aria-label="Chọn trạng thái mới"></select>
                 <button type="button" class="pc-btn pc-btn--primary pc-btn--sm" ng-click="ctrl.save(b)" ng-disabled="b.nextStatus === b.status">Lưu</button>
               </div>
             </td>
@@ -147,17 +160,19 @@
       <div class="pc-empty-icon">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
       </div>
-      <p class="pc-empty-title">Không có Booking phù hợp</p>
-      <p class="pc-empty-desc">Chưa có Booking nào khớp với điều kiện tìm kiếm hoặc bộ lọc hiện tại.</p>
-      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.query || ctrl.dateFilter || ctrl.statusFilter" ng-click="ctrl.clearFilters()">Xóa bộ lọc</button>
+      <p class="pc-empty-title">{{ctrl.hasActiveFilter ? 'Không có Booking phù hợp' : 'Chưa có Booking nào trong hệ thống'}}</p>
+      <p class="pc-empty-desc">{{ctrl.hasActiveFilter ? 'Chưa có Booking nào khớp với điều kiện tìm kiếm hoặc bộ lọc hiện tại.' : 'Dữ liệu đặt lịch sẽ hiển thị tại đây khi phát sinh giao dịch.'}}</p>
+      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.hasActiveFilter" ng-click="ctrl.clearFilters()">Xóa bộ lọc</button>
     </div>
 
-    <div class="pc-pagination" ng-if="ctrl.paged.total > ctrl.paged.size">
+    <div class="pc-pagination" ng-if="!ctrl.loading && ctrl.paged.total > 0">
       <span>Hiển thị {{ctrl.paged.from}}–{{ctrl.paged.to}} / {{ctrl.paged.total}} booking</span>
-      <div class="pc-pagination-controls">
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.page = ctrl.page - 1; ctrl.updatePage()" ng-disabled="ctrl.paged.page === 0">← Trước</button>
+      <div class="pc-pagination-controls" ng-if="ctrl.paged.totalPages > 1">
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(0)" ng-disabled="ctrl.paged.page === 0">Đầu</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.page - 1)" ng-disabled="ctrl.paged.page === 0">← Trước</button>
         <span>Trang {{ctrl.paged.page + 1}} / {{ctrl.paged.totalPages}}</span>
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.page = ctrl.page + 1; ctrl.updatePage()" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.page + 1)" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.totalPages - 1)" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Cuối</button>
       </div>
     </div>
   </section>
@@ -196,7 +211,7 @@
           </div>
           <div class="pc-desc-item">
             <div class="pc-desc-label">Tham chiếu hồ sơ</div>
-            <div class="pc-desc-val">Customer #{{ctrl.selected.customer_profile_id}} · Pet #{{ctrl.selected.pet_id}} · Service #{{ctrl.selected.service_id}}</div>
+            <div class="pc-desc-val">{{ctrl.selected.customer_name ? (ctrl.selected.customer_name + ' (#' + ctrl.selected.customer_profile_id + ')') : ('Customer #' + ctrl.selected.customer_profile_id)}} · Pet #{{ctrl.selected.pet_id}} · Service #{{ctrl.selected.service_id}}</div>
           </div>
           <div class="pc-desc-item pc-desc-item--full" ng-if="ctrl.selected.customer_note">
             <div class="pc-desc-label">Ghi chú khách hàng</div>
