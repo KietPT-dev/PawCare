@@ -181,7 +181,7 @@ class PawcareService {
         switch (method) {
             case 'GET':
                 requireAdmin()
-                return listRows('user_profiles', query('role_code'), query('is_active'))
+                return listUsersAdmin()
 
             case 'POST':
                 requireAdmin()
@@ -200,6 +200,110 @@ class PawcareService {
             default:
                 throw new ApiException(405, "Method ${method} is not allowed for users")
         }
+    }
+
+    private Map listUsersAdmin() {
+        List<String> conditions = []
+        List values = []
+
+        String roleCode = query('role_code')?.trim()
+        if (roleCode) {
+            conditions << 'u.role_code = ?'
+            values << roleCode.toUpperCase()
+        }
+
+        String isActiveRaw = query('is_active')?.trim()
+        if (isActiveRaw != null && !isActiveRaw.isEmpty()) {
+            int activeVal = (isActiveRaw == '1' || isActiveRaw.equalsIgnoreCase('true')) ? 1 : 0
+            conditions << 'u.is_active = ?'
+            values << activeVal
+        }
+
+        Long prioritizedExactId = null
+        String rawQuery = query('q')?.trim()
+        if (rawQuery) {
+            String lowered = rawQuery.toLowerCase()
+            String likePattern = "%${lowered}%".toString()
+            if (lowered.startsWith('#') && lowered.substring(1).trim().isLong()) {
+                Long exactId = lowered.substring(1).trim().toLong()
+                conditions << 'u.id = ?'
+                values << exactId
+                prioritizedExactId = exactId
+            } else if (lowered.isLong()) {
+                Long exactId = lowered.toLong()
+                prioritizedExactId = exactId
+                conditions << '''(u.id = ? OR CAST(u.id AS CHAR) LIKE ? OR CAST(COALESCE(u.bonita_user_id, '') AS CHAR) LIKE ?
+                    OR LOWER(COALESCE(u.full_name, '')) LIKE ?
+                    OR LOWER(COALESCE(u.email, '')) LIKE ?
+                    OR LOWER(COALESCE(u.phone, '')) LIKE ?
+                    OR LOWER(COALESCE(u.role_code, '')) LIKE ?)'''
+                values.addAll([exactId, "%${lowered}%".toString(), "%${lowered}%".toString(), likePattern, likePattern, likePattern, likePattern])
+            } else {
+                conditions << '''(CAST(u.id AS CHAR) LIKE ? OR CAST(COALESCE(u.bonita_user_id, '') AS CHAR) LIKE ?
+                    OR LOWER(COALESCE(u.full_name, '')) LIKE ?
+                    OR LOWER(COALESCE(u.email, '')) LIKE ?
+                    OR LOWER(COALESCE(u.phone, '')) LIKE ?
+                    OR LOWER(COALESCE(u.role_code, '')) LIKE ?)'''
+                values.addAll([likePattern, likePattern, likePattern, likePattern, likePattern, likePattern])
+            }
+        }
+
+        String whereSql = conditions.isEmpty() ? '' : (' WHERE ' + conditions.join(' AND '))
+        Map statsRow = sql.firstRow("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN u.role_code = 'CUSTOMER' THEN 1 ELSE 0 END), 0) AS customers,
+                   COALESCE(SUM(CASE WHEN u.role_code = 'PROVIDER' THEN 1 ELSE 0 END), 0) AS providers,
+                   COALESCE(SUM(CASE WHEN u.role_code = 'ADMIN' THEN 1 ELSE 0 END), 0) AS admins,
+                   COALESCE(SUM(CASE WHEN u.is_active = 1 THEN 1 ELSE 0 END), 0) AS active_count
+            FROM user_profiles u${whereSql}
+        """.toString(), values)
+
+        long total = (statsRow?.total ?: 0) as long
+        long scopeTotal = conditions.isEmpty()
+                ? total
+                : ((sql.firstRow('SELECT COUNT(*) AS total FROM user_profiles')?.total ?: 0) as long)
+
+        int requestedPage = Math.max(integerQuery('p', integerQuery('page', 0)), 0)
+        int count = Math.min(Math.max(integerQuery('c', integerQuery('size', 15)), 1), 500)
+        int totalPages = total > 0 ? (int) Math.ceil((total as double) / count) : 1
+        int effectivePage = total > 0 ? Math.min(requestedPage, totalPages - 1) : 0
+        int offset = effectivePage * count
+
+        List rowParams = new ArrayList(values)
+        String orderSql = 'ORDER BY u.id DESC'
+        if (prioritizedExactId != null) {
+            orderSql = 'ORDER BY (u.id = ?) DESC, u.id DESC'
+            rowParams << prioritizedExactId
+        }
+        rowParams << count
+        rowParams << offset
+
+        List rows = sql.rows("""
+            SELECT u.*
+            FROM user_profiles u${whereSql}
+            ${orderSql}
+            LIMIT ? OFFSET ?
+        """.toString(), rowParams)
+
+        return [
+                page      : effectivePage,
+                count     : count,
+                total     : total,
+                scopeTotal: scopeTotal,
+                totalPages: totalPages,
+                from      : total > 0 ? (offset + 1) : 0,
+                to        : total > 0 ? (offset + rows.size()) : 0,
+                filtered  : !conditions.isEmpty(),
+                stats     : [
+                        total     : total,
+                        scopeTotal: scopeTotal,
+                        customers : (statsRow?.customers ?: 0) as long,
+                        providers : (statsRow?.providers ?: 0) as long,
+                        admins    : (statsRow?.admins ?: 0) as long,
+                        active    : (statsRow?.active_count ?: 0) as long
+                ],
+                data      : rows
+        ]
     }
 
     private Object handleResource(String resource, String method) {
@@ -227,6 +331,9 @@ class PawcareService {
         Map profile = currentProfile(false)
 
         if (resource == 'providers') {
+            if (profile != null && isAdmin(profile)) {
+                return listProvidersAdmin()
+            }
             return listRows(definition.table, "status = 'APPROVED' AND is_active = 1", [])
         }
 
@@ -236,7 +343,7 @@ class PawcareService {
         }
 
         if (resource == 'categories') {
-            return listRows(definition.table, null, null)
+            return listCategories()
         }
 
         requireProfile(profile)
@@ -284,6 +391,188 @@ class PawcareService {
             default:
                 return listRows(definition.table, null, null)
         }
+    }
+
+    private Map listProvidersAdmin() {
+        List<String> conditions = []
+        List values = []
+
+        String statusFilter = query('status')?.trim()?.toUpperCase()
+        if (statusFilter) {
+            if (statusFilter == 'PENDING') {
+                conditions << "p.status IN ('PENDING', 'NEED_MORE_INFO')"
+            } else if (statusFilter == 'REJECTED') {
+                conditions << "p.status IN ('REJECTED', 'SUSPENDED')"
+            } else {
+                conditions << 'p.status = ?'
+                values << statusFilter
+            }
+        }
+
+        Long prioritizedExactId = null
+        String rawQuery = query('q')?.trim()
+        if (rawQuery) {
+            String lowered = rawQuery.toLowerCase()
+            String likePattern = "%${lowered}%".toString()
+            if (lowered.startsWith('#') && lowered.substring(1).trim().isLong()) {
+                Long exactId = lowered.substring(1).trim().toLong()
+                conditions << 'p.id = ?'
+                values << exactId
+                prioritizedExactId = exactId
+            } else if (lowered.isLong()) {
+                Long exactId = lowered.toLong()
+                prioritizedExactId = exactId
+                conditions << '''(p.id = ? OR CAST(p.id AS CHAR) LIKE ?
+                    OR LOWER(COALESCE(p.name, '')) LIKE ?
+                    OR LOWER(COALESCE(p.email, '')) LIKE ?
+                    OR LOWER(COALESCE(p.phone, '')) LIKE ?
+                    OR LOWER(COALESCE(p.address, '')) LIKE ?
+                    OR LOWER(COALESCE(p.service_area, '')) LIKE ?)'''
+                values.addAll([exactId, "%${lowered}%".toString(), likePattern, likePattern, likePattern, likePattern, likePattern])
+            } else {
+                conditions << '''(CAST(p.id AS CHAR) LIKE ?
+                    OR LOWER(COALESCE(p.name, '')) LIKE ?
+                    OR LOWER(COALESCE(p.email, '')) LIKE ?
+                    OR LOWER(COALESCE(p.phone, '')) LIKE ?
+                    OR LOWER(COALESCE(p.address, '')) LIKE ?
+                    OR LOWER(COALESCE(p.service_area, '')) LIKE ?)'''
+                values.addAll([likePattern, likePattern, likePattern, likePattern, likePattern, likePattern])
+            }
+        }
+
+        String whereSql = conditions.isEmpty() ? '' : (' WHERE ' + conditions.join(' AND '))
+        Map globalRow = sql.firstRow('''
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN status IN ('PENDING', 'NEED_MORE_INFO') THEN 1 ELSE 0 END), 0) AS pending_count,
+                   COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN 1 ELSE 0 END), 0) AS approved_count,
+                   COALESCE(SUM(CASE WHEN status IN ('REJECTED', 'SUSPENDED') THEN 1 ELSE 0 END), 0) AS rejected_count
+            FROM providers
+        ''')
+        Map filteredRow = conditions.isEmpty() ? globalRow : sql.firstRow("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN p.status IN ('PENDING', 'NEED_MORE_INFO') THEN 1 ELSE 0 END), 0) AS pending_count,
+                   COALESCE(SUM(CASE WHEN p.status = 'APPROVED' THEN 1 ELSE 0 END), 0) AS approved_count,
+                   COALESCE(SUM(CASE WHEN p.status IN ('REJECTED', 'SUSPENDED') THEN 1 ELSE 0 END), 0) AS rejected_count
+            FROM providers p${whereSql}
+        """.toString(), values)
+
+        long total = (filteredRow?.total ?: 0) as long
+        long scopeTotal = (globalRow?.total ?: 0) as long
+        int requestedPage = Math.max(integerQuery('p', integerQuery('page', 0)), 0)
+        int count = Math.min(Math.max(integerQuery('c', integerQuery('size', 15)), 1), 500)
+        int totalPages = total > 0 ? (int) Math.ceil((total as double) / count) : 1
+        int effectivePage = total > 0 ? Math.min(requestedPage, totalPages - 1) : 0
+        int offset = effectivePage * count
+
+        List rowParams = new ArrayList(values)
+        String orderSql = 'ORDER BY p.id DESC'
+        if (prioritizedExactId != null) {
+            orderSql = 'ORDER BY (p.id = ?) DESC, p.id DESC'
+            rowParams << prioritizedExactId
+        }
+        rowParams << count
+        rowParams << offset
+
+        List rows = sql.rows("""
+            SELECT p.*
+            FROM providers p${whereSql}
+            ${orderSql}
+            LIMIT ? OFFSET ?
+        """.toString(), rowParams)
+
+        return [
+                page      : effectivePage,
+                count     : count,
+                total     : total,
+                scopeTotal: scopeTotal,
+                totalPages: totalPages,
+                from      : total > 0 ? (offset + 1) : 0,
+                to        : total > 0 ? (offset + rows.size()) : 0,
+                filtered  : !conditions.isEmpty(),
+                stats     : [
+                        total         : total,
+                        scopeTotal    : scopeTotal,
+                        pending       : (filteredRow?.pending_count ?: 0) as long,
+                        approved      : (filteredRow?.approved_count ?: 0) as long,
+                        rejected      : (filteredRow?.rejected_count ?: 0) as long,
+                        globalPending : (globalRow?.pending_count ?: 0) as long,
+                        globalApproved: (globalRow?.approved_count ?: 0) as long,
+                        globalRejected: (globalRow?.rejected_count ?: 0) as long
+                ],
+                data      : rows
+        ]
+    }
+
+    private Map listCategories() {
+        List<String> conditions = []
+        List values = []
+
+        String rawQuery = query('q')?.trim()
+        if (rawQuery) {
+            String lowered = rawQuery.toLowerCase()
+            String likePattern = "%${lowered}%".toString()
+            if (lowered.startsWith('#') && lowered.substring(1).trim().isLong()) {
+                conditions << 'c.id = ?'
+                values << lowered.substring(1).trim().toLong()
+            } else {
+                conditions << '''(CAST(c.id AS CHAR) LIKE ?
+                    OR LOWER(COALESCE(c.name, '')) LIKE ?
+                    OR LOWER(COALESCE(c.description, '')) LIKE ?)'''
+                values.addAll([likePattern, likePattern, likePattern])
+            }
+        }
+
+        String whereSql = conditions.isEmpty() ? '' : (' WHERE ' + conditions.join(' AND '))
+        Map globalRow = sql.firstRow('''
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN is_active = 1 OR is_active IS NULL THEN 1 ELSE 0 END), 0) AS active_count
+            FROM service_categories
+        ''')
+        Map filteredRow = conditions.isEmpty() ? globalRow : sql.firstRow("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN c.is_active = 1 OR c.is_active IS NULL THEN 1 ELSE 0 END), 0) AS active_count
+            FROM service_categories c${whereSql}
+        """.toString(), values)
+
+        long total = (filteredRow?.total ?: 0) as long
+        long scopeTotal = (globalRow?.total ?: 0) as long
+        int requestedPage = Math.max(integerQuery('p', integerQuery('page', 0)), 0)
+        int count = Math.min(Math.max(integerQuery('c', integerQuery('size', 20)), 1), 500)
+        int totalPages = total > 0 ? (int) Math.ceil((total as double) / count) : 1
+        int effectivePage = total > 0 ? Math.min(requestedPage, totalPages - 1) : 0
+        int offset = effectivePage * count
+
+        List rowParams = new ArrayList(values)
+        rowParams << count
+        rowParams << offset
+
+        List rows = sql.rows("""
+            SELECT c.*
+            FROM service_categories c${whereSql}
+            ORDER BY c.id DESC
+            LIMIT ? OFFSET ?
+        """.toString(), rowParams)
+
+        long activeCount = (filteredRow?.active_count ?: 0) as long
+        return [
+                page      : effectivePage,
+                count     : count,
+                total     : total,
+                scopeTotal: scopeTotal,
+                totalPages: totalPages,
+                from      : total > 0 ? (offset + 1) : 0,
+                to        : total > 0 ? (offset + rows.size()) : 0,
+                filtered  : !conditions.isEmpty(),
+                stats     : [
+                        total        : total,
+                        scopeTotal   : scopeTotal,
+                        activeCount  : activeCount,
+                        inactiveCount: Math.max(0L, total - activeCount),
+                        globalTotal  : scopeTotal,
+                        globalActive : (globalRow?.active_count ?: 0) as long
+                ],
+                data      : rows
+        ]
     }
 
     private Map createResource(String resource, Map definition) {
@@ -838,11 +1127,7 @@ class PawcareService {
         switch (method) {
             case 'GET':
                 if (!isAdmin(profile)) throw new ApiException(403, 'Admin permission is required')
-                return listRows(
-                        'complaints c JOIN user_profiles u ON u.id = c.customer_profile_id JOIN providers p ON p.id = c.provider_id',
-                        null, [],
-                        'c.*, u.full_name AS customer_name, u.email AS customer_email, p.name AS provider_name', 'c.id'
-                )
+                return listComplaintsAdmin()
             case 'POST':
                 return createComplaint(profile, requestBody())
             case 'PUT':
@@ -850,6 +1135,124 @@ class PawcareService {
             default:
                 throw new ApiException(405, "Method ${method} is not allowed for complaints")
         }
+    }
+
+    private Map listComplaintsAdmin() {
+        List<String> conditions = []
+        List values = []
+
+        String statusFilter = query('status')?.trim()?.toUpperCase()
+        if (statusFilter) {
+            conditions << 'c.status = ?'
+            values << statusFilter
+        }
+
+        Long prioritizedExactId = null
+        String rawQuery = query('q')?.trim()
+        if (rawQuery) {
+            String lowered = rawQuery.toLowerCase()
+            String likePattern = "%${lowered}%".toString()
+            if (lowered.startsWith('#') && lowered.substring(1).trim().isLong()) {
+                Long exactId = lowered.substring(1).trim().toLong()
+                conditions << '(c.id = ? OR c.booking_id = ?)'
+                values.addAll([exactId, exactId])
+                prioritizedExactId = exactId
+            } else if (lowered.isLong()) {
+                Long exactId = lowered.toLong()
+                prioritizedExactId = exactId
+                conditions << '''(c.id = ? OR c.booking_id = ?
+                    OR CAST(c.id AS CHAR) LIKE ? OR CAST(COALESCE(c.booking_id, '') AS CHAR) LIKE ?
+                    OR LOWER(COALESCE(u.full_name, '')) LIKE ?
+                    OR LOWER(COALESCE(u.email, '')) LIKE ?
+                    OR LOWER(COALESCE(p.name, '')) LIKE ?
+                    OR LOWER(COALESCE(c.content, '')) LIKE ?
+                    OR LOWER(COALESCE(c.admin_response, '')) LIKE ?
+                    OR LOWER(COALESCE(c.status, '')) LIKE ?)'''
+                values.addAll([exactId, exactId, "%${lowered}%".toString(), "%${lowered}%".toString(),
+                               likePattern, likePattern, likePattern, likePattern, likePattern, likePattern])
+            } else {
+                conditions << '''(CAST(c.id AS CHAR) LIKE ? OR CAST(COALESCE(c.booking_id, '') AS CHAR) LIKE ?
+                    OR LOWER(COALESCE(u.full_name, '')) LIKE ?
+                    OR LOWER(COALESCE(u.email, '')) LIKE ?
+                    OR LOWER(COALESCE(p.name, '')) LIKE ?
+                    OR LOWER(COALESCE(c.content, '')) LIKE ?
+                    OR LOWER(COALESCE(c.admin_response, '')) LIKE ?
+                    OR LOWER(COALESCE(c.status, '')) LIKE ?)'''
+                values.addAll([likePattern, likePattern, likePattern, likePattern, likePattern, likePattern, likePattern, likePattern])
+            }
+        }
+
+        String fromTables = '''complaints c
+            JOIN user_profiles u ON u.id = c.customer_profile_id
+            JOIN providers p ON p.id = c.provider_id'''
+        String whereSql = conditions.isEmpty() ? '' : (' WHERE ' + conditions.join(' AND '))
+
+        Map globalRow = sql.firstRow("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN c.status = 'OPEN' THEN 1 ELSE 0 END), 0) AS open_count,
+                   COALESCE(SUM(CASE WHEN c.status = 'IN_PROGRESS' THEN 1 ELSE 0 END), 0) AS in_progress_count,
+                   COALESCE(SUM(CASE WHEN c.status = 'RESOLVED' THEN 1 ELSE 0 END), 0) AS resolved_count,
+                   COALESCE(SUM(CASE WHEN c.status = 'REJECTED' THEN 1 ELSE 0 END), 0) AS rejected_count
+            FROM ${fromTables}
+        """.toString())
+
+        Map filteredRow = conditions.isEmpty() ? globalRow : sql.firstRow("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN c.status = 'OPEN' THEN 1 ELSE 0 END), 0) AS open_count,
+                   COALESCE(SUM(CASE WHEN c.status = 'IN_PROGRESS' THEN 1 ELSE 0 END), 0) AS in_progress_count,
+                   COALESCE(SUM(CASE WHEN c.status = 'RESOLVED' THEN 1 ELSE 0 END), 0) AS resolved_count,
+                   COALESCE(SUM(CASE WHEN c.status = 'REJECTED' THEN 1 ELSE 0 END), 0) AS rejected_count
+            FROM ${fromTables}${whereSql}
+        """.toString(), values)
+
+        long total = (filteredRow?.total ?: 0) as long
+        long scopeTotal = (globalRow?.total ?: 0) as long
+        int requestedPage = Math.max(integerQuery('p', integerQuery('page', 0)), 0)
+        int count = Math.min(Math.max(integerQuery('c', integerQuery('size', 15)), 1), 500)
+        int totalPages = total > 0 ? (int) Math.ceil((total as double) / count) : 1
+        int effectivePage = total > 0 ? Math.min(requestedPage, totalPages - 1) : 0
+        int offset = effectivePage * count
+
+        List rowParams = new ArrayList(values)
+        String orderSql = 'ORDER BY c.id DESC'
+        if (prioritizedExactId != null) {
+            orderSql = 'ORDER BY (c.id = ?) DESC, c.id DESC'
+            rowParams << prioritizedExactId
+        }
+        rowParams << count
+        rowParams << offset
+
+        List rows = sql.rows("""
+            SELECT c.*, u.full_name AS customer_name, u.email AS customer_email, p.name AS provider_name
+            FROM ${fromTables}${whereSql}
+            ${orderSql}
+            LIMIT ? OFFSET ?
+        """.toString(), rowParams)
+
+        return [
+                page      : effectivePage,
+                count     : count,
+                total     : total,
+                scopeTotal: scopeTotal,
+                totalPages: totalPages,
+                from      : total > 0 ? (offset + 1) : 0,
+                to        : total > 0 ? (offset + rows.size()) : 0,
+                filtered  : !conditions.isEmpty(),
+                stats     : [
+                        total           : total,
+                        scopeTotal      : scopeTotal,
+                        open            : (filteredRow?.open_count ?: 0) as long,
+                        inProgress      : (filteredRow?.in_progress_count ?: 0) as long,
+                        resolved        : (filteredRow?.resolved_count ?: 0) as long,
+                        rejected        : (filteredRow?.rejected_count ?: 0) as long,
+                        globalTotal     : scopeTotal,
+                        globalOpen      : (globalRow?.open_count ?: 0) as long,
+                        globalInProgress: (globalRow?.in_progress_count ?: 0) as long,
+                        globalResolved  : (globalRow?.resolved_count ?: 0) as long,
+                        globalRejected  : (globalRow?.rejected_count ?: 0) as long
+                ],
+                data      : rows
+        ]
     }
 
     /**
@@ -1832,20 +2235,76 @@ class PawcareService {
               COALESCE(SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END),0) AS paid_amount
             FROM withdrawal_requests wr WHERE 1=1 ''' + withdrawalRange, withdrawalSummaryArgs)
         String ledgerWhere = 'WHERE 1=1' + (type ? ' AND t.type = ?' : '') + transactionRange
-        List ledgerArgs = type ? [type.toUpperCase()] : []
-        ledgerArgs.addAll(transactionArgs)
-        List ledger = sql.rows('''
-            SELECT DATE_FORMAT(t.created_at, '%d/%m/%Y %H:%i') AS created_at, t.id,t.booking_id,t.type,t.amount,t.balance_before,t.balance_after,t.description, w.owner_type, w.owner_id,
-              COALESCE(up.full_name, pr.name, CASE WHEN w.owner_type = 'PLATFORM_ADMIN' THEN 'PawCare Platform' END) AS owner_name
-            FROM wallet_transactions t
+        List ledgerBaseArgs = type ? [type.toUpperCase()] : []
+        ledgerBaseArgs.addAll(transactionArgs)
+
+        String ledgerQuery = query('lQuery')?.trim()?.toLowerCase()
+        if (ledgerQuery) {
+            String lLike = "%${ledgerQuery}%".toString()
+            ledgerWhere += ''' AND (CAST(t.id AS CHAR) LIKE ?
+                OR CAST(COALESCE(t.booking_id, '') AS CHAR) LIKE ?
+                OR LOWER(COALESCE(t.type, '')) LIKE ?
+                OR LOWER(COALESCE(t.description, '')) LIKE ?
+                OR LOWER(COALESCE(up.full_name, pr.name, CASE WHEN w.owner_type = 'PLATFORM_ADMIN' THEN 'PawCare Platform' ELSE '' END)) LIKE ?)'''
+            ledgerBaseArgs.addAll([lLike, lLike, lLike, lLike, lLike])
+        }
+
+        String ledgerFrom = '''FROM wallet_transactions t
             JOIN wallets w ON w.id = t.wallet_id
             LEFT JOIN user_profiles up ON w.owner_type = 'USER' AND up.id = w.owner_id
-            LEFT JOIN providers pr ON w.owner_type = 'PROVIDER' AND pr.id = w.owner_id
-        ''' + ledgerWhere + ' ORDER BY t.created_at DESC, t.id DESC LIMIT 250', ledgerArgs)
+            LEFT JOIN providers pr ON w.owner_type = 'PROVIDER' AND pr.id = w.owner_id '''
+        long ledgerTotal = (sql.firstRow("SELECT COUNT(*) AS total ${ledgerFrom}${ledgerWhere}".toString(), ledgerBaseArgs)?.total ?: 0) as long
+        int lSize = Math.min(Math.max(integerQuery('lSize', 250), 1), 500)
+        int lTotalPages = ledgerTotal > 0 ? (int) Math.ceil((ledgerTotal as double) / lSize) : 1
+        int lPage = ledgerTotal > 0 ? Math.min(Math.max(integerQuery('lPage', 0), 0), lTotalPages - 1) : 0
+        int lOffset = lPage * lSize
+        List ledgerArgs = new ArrayList(ledgerBaseArgs) + [lSize, lOffset]
+        List ledger = sql.rows("""
+            SELECT DATE_FORMAT(t.created_at, '%d/%m/%Y %H:%i') AS created_at, t.id,t.booking_id,t.type,t.amount,t.balance_before,t.balance_after,t.description, w.owner_type, w.owner_id,
+              COALESCE(up.full_name, pr.name, CASE WHEN w.owner_type = 'PLATFORM_ADMIN' THEN 'PawCare Platform' END) AS owner_name
+            ${ledgerFrom}${ledgerWhere}
+            ORDER BY t.created_at DESC, t.id DESC LIMIT ? OFFSET ?
+        """.toString(), ledgerArgs)
+
+        List ledgerDailySeries = sql.rows("""
+            SELECT DATE_FORMAT(t.created_at, '%Y-%m-%d') AS day_key,
+                   COALESCE(SUM(CASE WHEN t.type = 'PROVIDER_PAYOUT' AND t.amount > 0 THEN t.amount ELSE 0 END), 0) AS payout,
+                   COALESCE(SUM(CASE WHEN t.type = 'COMMISSION_FEE' AND t.amount > 0 THEN t.amount ELSE 0 END), 0) AS fee
+            FROM wallet_transactions t
+            WHERE t.type IN ('PROVIDER_PAYOUT', 'COMMISSION_FEE') AND t.amount > 0 ${transactionRange}
+            GROUP BY DATE_FORMAT(t.created_at, '%Y-%m-%d')
+            ORDER BY day_key DESC
+            LIMIT 12
+        """.toString(), transactionArgs).reverse()
+
         String withdrawalWhere = 'WHERE 1=1' + (withdrawalStatus ? ' AND wr.status = ?' : '') + withdrawalRange
-        List withdrawalArgs = withdrawalStatus ? [withdrawalStatus.toUpperCase()] : []
-        withdrawalArgs.addAll(withdrawalSummaryArgs)
-        List withdrawals = sql.rows('''
+        List withdrawalBaseArgs = withdrawalStatus ? [withdrawalStatus.toUpperCase()] : []
+        withdrawalBaseArgs.addAll(withdrawalSummaryArgs)
+
+        String withdrawalQuery = query('wQuery')?.trim()?.toLowerCase()
+        if (withdrawalQuery) {
+            String wLike = "%${withdrawalQuery}%".toString()
+            withdrawalWhere += ''' AND (CAST(wr.id AS CHAR) LIKE ?
+                OR CAST(COALESCE(wr.bonita_case_id, '') AS CHAR) LIKE ?
+                OR LOWER(COALESCE(wr.payout_reference, '')) LIKE ?
+                OR LOWER(COALESCE(up.full_name, pr.name, '')) LIKE ?
+                OR LOWER(COALESCE(wr.bank_name, '')) LIKE ?
+                OR LOWER(COALESCE(wr.bank_account_no, '')) LIKE ?
+                OR LOWER(COALESCE(wr.bank_account_name, '')) LIKE ?)'''
+            withdrawalBaseArgs.addAll([wLike, wLike, wLike, wLike, wLike, wLike, wLike])
+        }
+
+        String withdrawalFrom = '''FROM withdrawal_requests wr
+            JOIN wallets w ON w.id = wr.wallet_id
+            LEFT JOIN user_profiles up ON w.owner_type = 'USER' AND up.id = w.owner_id
+            LEFT JOIN providers pr ON w.owner_type = 'PROVIDER' AND pr.id = w.owner_id '''
+        long withdrawalsTotal = (sql.firstRow("SELECT COUNT(*) AS total ${withdrawalFrom}${withdrawalWhere}".toString(), withdrawalBaseArgs)?.total ?: 0) as long
+        int wSize = Math.min(Math.max(integerQuery('wSize', 250), 1), 500)
+        int wTotalPages = withdrawalsTotal > 0 ? (int) Math.ceil((withdrawalsTotal as double) / wSize) : 1
+        int wPage = withdrawalsTotal > 0 ? Math.min(Math.max(integerQuery('wPage', 0), 0), wTotalPages - 1) : 0
+        int wOffset = wPage * wSize
+        List withdrawalArgs = new ArrayList(withdrawalBaseArgs) + [wSize, wOffset]
+        List withdrawals = sql.rows("""
             SELECT wr.id,wr.wallet_id,wr.amount,wr.bank_name,wr.bank_account_no,wr.bank_account_name,wr.bonita_case_id,wr.payout_reference,wr.status,wr.admin_note,
               DATE_FORMAT(wr.created_at, '%d/%m/%Y %H:%i') AS created_at,
               DATE_FORMAT(wr.reviewed_at, '%d/%m/%Y %H:%i') AS reviewed_at,
@@ -1855,29 +2314,229 @@ class PawcareService {
               w.owner_type, w.owner_id,
               COALESCE(up.full_name, pr.name) AS owner_name,
               COALESCE(up.email, pr.email) AS owner_email
-            FROM withdrawal_requests wr
-            JOIN wallets w ON w.id = wr.wallet_id
-            LEFT JOIN user_profiles up ON w.owner_type = 'USER' AND up.id = w.owner_id
-            LEFT JOIN providers pr ON w.owner_type = 'PROVIDER' AND pr.id = w.owner_id
-        ''' + withdrawalWhere + ' ORDER BY wr.created_at DESC, wr.id DESC LIMIT 250', withdrawalArgs)
-        List disputes = sql.rows('''
-            SELECT c.id AS complaint_id,c.status AS complaint_status,c.content,c.admin_response,DATE_FORMAT(c.created_at, '%d/%m/%Y %H:%i') AS created_at,
-                   b.id AS booking_id,b.status AS booking_status,b.estimated_price,u.full_name AS customer_name,p.name AS provider_name,
-                   COALESCE(pd.amount, 0) AS escrow_amount,pd.status AS escrow_status
-            FROM complaints c
+            ${withdrawalFrom}${withdrawalWhere}
+            ORDER BY wr.created_at DESC, wr.id DESC LIMIT ? OFFSET ?
+        """.toString(), withdrawalArgs)
+
+        String disputesBaseFrom = '''FROM complaints c
             JOIN user_profiles u ON u.id = c.customer_profile_id
             JOIN providers p ON p.id = c.provider_id
             JOIN bookings b ON b.id = c.booking_id
-            LEFT JOIN payment_deposits pd ON pd.booking_id = b.id
-            WHERE b.status = 'DISPUTED' OR c.status IN ('OPEN', 'IN_PROGRESS')
-            ORDER BY c.created_at DESC, c.id DESC LIMIT 100
+            LEFT JOIN payment_deposits pd ON pd.booking_id = b.id '''
+        String disputesBaseWhere = "WHERE (b.status = 'DISPUTED' OR c.status IN ('OPEN', 'IN_PROGRESS'))"
+
+        Map disputesGlobalRow = sql.firstRow("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN b.status = 'DISPUTED' THEN 1 ELSE 0 END), 0) AS disputed_count,
+                   COALESCE(SUM(CASE WHEN c.status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END), 0) AS active_complaints,
+                   COALESCE(SUM(CASE WHEN b.status = 'DISPUTED' THEN COALESCE(pd.amount, b.estimated_price, 0) ELSE 0 END), 0) AS frozen_escrow
+            ${disputesBaseFrom}${disputesBaseWhere}
+        """.toString())
+
+        String disputesWhere = disputesBaseWhere
+        List disputesArgs = []
+        String dScope = query('dScope')?.trim()?.toUpperCase()
+        if (dScope == 'DISPUTED') {
+            disputesWhere += " AND b.status = 'DISPUTED'"
+        } else if (dScope == 'OTHER') {
+            disputesWhere += " AND b.status <> 'DISPUTED'"
+        }
+        String dQuery = query('dQuery')?.trim()?.toLowerCase()
+        if (dQuery) {
+            String strippedD = dQuery.startsWith('#') ? dQuery.substring(1).trim() : dQuery
+            String dLike = "%${strippedD}%".toString()
+            disputesWhere += ''' AND (CAST(b.id AS CHAR) LIKE ?
+                OR CAST(c.id AS CHAR) LIKE ?
+                OR LOWER(COALESCE(u.full_name, '')) LIKE ?
+                OR LOWER(COALESCE(p.name, '')) LIKE ?
+                OR LOWER(COALESCE(c.content, '')) LIKE ?
+                OR LOWER(COALESCE(b.status, '')) LIKE ?
+                OR LOWER(COALESCE(c.status, '')) LIKE ?)'''
+            disputesArgs.addAll([dLike, dLike, dLike, dLike, dLike, dLike, dLike])
+        }
+
+        long disputesTotal = (sql.firstRow("SELECT COUNT(*) AS total ${disputesBaseFrom}${disputesWhere}".toString(), disputesArgs)?.total ?: 0) as long
+        int dSize = Math.min(Math.max(integerQuery('dSize', 250), 1), 500)
+        int dTotalPages = disputesTotal > 0 ? (int) Math.ceil((disputesTotal as double) / dSize) : 1
+        int dPage = disputesTotal > 0 ? Math.min(Math.max(integerQuery('dPage', 0), 0), dTotalPages - 1) : 0
+        int dOffset = dPage * dSize
+        List disputesPageArgs = new ArrayList(disputesArgs) + [dSize, dOffset]
+        List disputes = sql.rows("""
+            SELECT c.id AS complaint_id,c.status AS complaint_status,c.content,c.admin_response,DATE_FORMAT(c.created_at, '%d/%m/%Y %H:%i') AS created_at,
+                   b.id AS booking_id,b.status AS booking_status,b.estimated_price,u.full_name AS customer_name,p.name AS provider_name,
+                   COALESCE(pd.amount, 0) AS escrow_amount,pd.status AS escrow_status
+            ${disputesBaseFrom}${disputesWhere}
+            ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?
+        """.toString(), disputesPageArgs)
+
+        List<Long> disputeBookingIds = disputes.collect { it.booking_id as Long }.findAll { it != null }.unique()
+        List histories = []
+        if (!disputeBookingIds.isEmpty()) {
+            String placeholders = disputeBookingIds.collect { '?' }.join(', ')
+            histories = sql.rows("""
+                SELECT h.booking_id,h.previous_status,h.new_status,h.note,DATE_FORMAT(h.changed_at, '%d/%m/%Y %H:%i') AS changed_at,
+                       u.full_name AS actor_name
+                FROM booking_status_history h
+                LEFT JOIN user_profiles u ON u.id=h.changed_by_profile_id
+                WHERE h.booking_id IN (${placeholders})
+                ORDER BY h.changed_at DESC
+            """.toString(), disputeBookingIds)
+        }
+
+        Map result = [
+                success        : true,
+                from           : from ?: '',
+                to             : to ?: '',
+                summary        : summary + balances + flows + withdrawalsSummary,
+                ledger         : ledger,
+                ledgerDailySeries: ledgerDailySeries,
+                ledgerMeta     : [
+                        page      : lPage,
+                        size      : lSize,
+                        total     : ledgerTotal,
+                        totalPages: lTotalPages,
+                        from      : ledgerTotal > 0 ? (lOffset + 1) : 0,
+                        to        : ledgerTotal > 0 ? (lOffset + ledger.size()) : 0
+                ],
+                withdrawals    : withdrawals,
+                withdrawalsMeta: [
+                        page      : wPage,
+                        size      : wSize,
+                        total     : withdrawalsTotal,
+                        totalPages: wTotalPages,
+                        from      : withdrawalsTotal > 0 ? (wOffset + 1) : 0,
+                        to        : withdrawalsTotal > 0 ? (wOffset + withdrawals.size()) : 0
+                ],
+                disputes       : disputes,
+                disputesMeta   : [
+                        page      : dPage,
+                        size      : dSize,
+                        total     : disputesTotal,
+                        totalPages: dTotalPages,
+                        from      : disputesTotal > 0 ? (dOffset + 1) : 0,
+                        to        : disputesTotal > 0 ? (dOffset + disputes.size()) : 0
+                ],
+                disputesStats  : [
+                        total           : (disputesGlobalRow?.total ?: 0) as long,
+                        filteredTotal   : disputesTotal,
+                        disputed        : (disputesGlobalRow?.disputed_count ?: 0) as long,
+                        activeComplaints: (disputesGlobalRow?.active_complaints ?: 0) as long,
+                        frozenEscrow    : disputesGlobalRow?.frozen_escrow ?: 0G
+                ],
+                histories      : histories,
+                bookingStatuses: sql.rows('SELECT b.status,COUNT(*) AS booking_count,COALESCE(SUM(b.estimated_price),0) AS gross_amount FROM bookings b WHERE 1=1 ' + bookingRange + ' GROUP BY b.status ORDER BY b.status', bookingArgs)
+        ]
+
+        if (query('includeDashboard') == 'true') {
+            result.dashboard = buildDashboardOverview(from, to)
+        }
+        return result
+    }
+
+    private Map buildDashboardOverview(String from, String to) {
+        Map userStats = sql.firstRow('''
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN role_code = 'CUSTOMER' THEN 1 ELSE 0 END), 0) AS customers,
+                   COALESCE(SUM(CASE WHEN role_code = 'PROVIDER' THEN 1 ELSE 0 END), 0) AS providers,
+                   COALESCE(SUM(CASE WHEN role_code = 'ADMIN' THEN 1 ELSE 0 END), 0) AS admins
+            FROM user_profiles
         ''')
-        List histories = sql.rows('''SELECT h.booking_id,h.previous_status,h.new_status,h.note,DATE_FORMAT(h.changed_at, '%d/%m/%Y %H:%i') AS changed_at,
-              u.full_name AS actor_name FROM booking_status_history h LEFT JOIN user_profiles u ON u.id=h.changed_by_profile_id
-              WHERE h.booking_id IN (SELECT booking_id FROM complaints WHERE status IN ('OPEN','IN_PROGRESS')) ORDER BY h.changed_at DESC''')
-        return [success: true, from: from ?: '', to: to ?: '', summary: summary + balances + flows + withdrawalsSummary,
-                ledger: ledger, withdrawals: withdrawals, disputes: disputes, histories: histories,
-                bookingStatuses: sql.rows('SELECT b.status,COUNT(*) AS booking_count,COALESCE(SUM(b.estimated_price),0) AS gross_amount FROM bookings b WHERE 1=1 ' + bookingRange + ' GROUP BY b.status ORDER BY b.status', bookingArgs)]
+        Map providerStats = sql.firstRow('''
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN status IN ('PENDING', 'NEED_MORE_INFO') THEN 1 ELSE 0 END), 0) AS pending_count,
+                   COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN 1 ELSE 0 END), 0) AS approved_count,
+                   COALESCE(SUM(CASE WHEN status IN ('REJECTED', 'SUSPENDED') THEN 1 ELSE 0 END), 0) AS rejected_count
+            FROM providers
+        ''')
+        List providerBreakdown = sql.rows('''
+            SELECT status, COUNT(*) AS count
+            FROM providers
+            GROUP BY status
+            ORDER BY count DESC, status ASC
+        ''')
+        Map reviewStats = sql.firstRow('''
+            SELECT COUNT(*) AS review_count,
+                   COALESCE(ROUND(AVG(rating), 1), 0) AS avg_rating
+            FROM reviews
+            WHERE is_visible = 1
+        ''')
+        Map complaintStats = sql.firstRow('''
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END), 0) AS open_count
+            FROM complaints
+        ''')
+
+        List bArgs = []
+        String bRange = dateRange('COALESCE(b.created_at, b.booking_start)', from, to, bArgs)
+        Map bookingStats = sql.firstRow("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN b.status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS completed_count,
+                   COALESCE(SUM(CASE WHEN b.status IN ('CANCELLED', 'REJECTED', 'EXPIRED') THEN 1 ELSE 0 END), 0) AS cancelled_count,
+                   COALESCE(SUM(CASE WHEN b.status NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED') THEN 1 ELSE 0 END), 0) AS active_count
+            FROM bookings b
+            WHERE 1=1 ${bRange}
+        """.toString(), bArgs)
+
+        List statusBreakdown = sql.rows("""
+            SELECT b.status, COUNT(*) AS count
+            FROM bookings b
+            WHERE 1=1 ${bRange}
+            GROUP BY b.status
+            ORDER BY count DESC, b.status ASC
+        """.toString(), bArgs)
+
+        List dailySeries = sql.rows("""
+            SELECT DATE_FORMAT(COALESCE(b.booking_start, b.created_at), '%Y-%m-%d') AS day_key,
+                   COUNT(*) AS count,
+                   COALESCE(SUM(b.estimated_price), 0) AS amount
+            FROM bookings b
+            WHERE COALESCE(b.booking_start, b.created_at) IS NOT NULL ${bRange}
+            GROUP BY DATE_FORMAT(COALESCE(b.booking_start, b.created_at), '%Y-%m-%d')
+            ORDER BY day_key DESC
+            LIMIT 12
+        """.toString(), bArgs).reverse()
+
+        List recentBookings = sql.rows("""
+            SELECT b.*, p.name AS provider_name
+            FROM bookings b
+            JOIN providers p ON p.id = b.provider_id
+            WHERE 1=1 ${bRange}
+            ORDER BY b.id DESC
+            LIMIT 6
+        """.toString(), bArgs)
+
+        return [
+                users            : [
+                        total    : (userStats?.total ?: 0) as long,
+                        customers: (userStats?.customers ?: 0) as long,
+                        providers: (userStats?.providers ?: 0) as long,
+                        admins   : (userStats?.admins ?: 0) as long
+                ],
+                providers        : [
+                        total    : (providerStats?.total ?: 0) as long,
+                        pending  : (providerStats?.pending_count ?: 0) as long,
+                        approved : (providerStats?.approved_count ?: 0) as long,
+                        rejected : (providerStats?.rejected_count ?: 0) as long,
+                        breakdown: providerBreakdown
+                ],
+                bookings         : [
+                        total          : (bookingStats?.total ?: 0) as long,
+                        completed      : (bookingStats?.completed_count ?: 0) as long,
+                        active         : (bookingStats?.active_count ?: 0) as long,
+                        cancelled      : (bookingStats?.cancelled_count ?: 0) as long,
+                        statusBreakdown: statusBreakdown,
+                        dailySeries    : dailySeries,
+                        recent         : recentBookings
+                ],
+                reviews          : [
+                        count    : (reviewStats?.review_count ?: 0) as long,
+                        avgRating: reviewStats?.avg_rating ?: 0G
+                ],
+                complaints       : [
+                        total    : (complaintStats?.total ?: 0) as long,
+                        openCount: (complaintStats?.open_count ?: 0) as long
+                ]
+        ]
     }
 
     private Map decideWithdrawal(Map profile, Map body) {
@@ -2138,9 +2797,15 @@ class PawcareService {
         Map profile = requireProfile(currentProfile(false))
         switch (method) {
             case 'GET':
-                return isAdmin(profile) && query('all') == 'true'
+                boolean allScope = isAdmin(profile) && query('all') == 'true'
+                Map result = allScope
                         ? listRows('notifications', null, [])
                         : listRows('notifications', 'recipient_profile_id = ?', [profile.id])
+                long unreadCount = allScope
+                        ? ((sql.firstRow('SELECT COUNT(*) AS cnt FROM notifications WHERE is_read = 0 OR is_read IS NULL')?.cnt ?: 0) as long)
+                        : ((sql.firstRow('SELECT COUNT(*) AS cnt FROM notifications WHERE recipient_profile_id = ? AND (is_read = 0 OR is_read IS NULL)', [profile.id])?.cnt ?: 0) as long)
+                result.unreadCount = unreadCount
+                return result
             case 'PUT':
                 Long id = asLong(requestBody().id, 'id')
                 int affected = sql.executeUpdate('''
@@ -2272,24 +2937,31 @@ class PawcareService {
                          List values = [],
                          String selectedColumns = '*',
                          String orderColumn = 'id') {
-        int page = integerQuery('p', 0)
-        int count = Math.min(integerQuery('c', 20), 100)
-        int offset = page * count
+        int requestedPage = Math.max(integerQuery('p', integerQuery('page', 0)), 0)
+        int count = Math.min(Math.max(integerQuery('c', integerQuery('size', 20)), 1), 500)
 
         String where = whereClause ? " WHERE ${whereClause}" : ''
-        String query = "SELECT ${selectedColumns} FROM ${table}${where} ORDER BY ${orderColumn} DESC LIMIT ? OFFSET ?"
+        List baseArgs = new ArrayList(values ?: [])
+        long total = (sql.firstRow("SELECT COUNT(*) AS total FROM ${table}${where}".toString(), baseArgs)?.total ?: 0) as long
+        int totalPages = total > 0 ? (int) Math.ceil((total as double) / count) : 1
+        int page = total > 0 ? Math.min(requestedPage, totalPages - 1) : 0
+        int offset = page * count
 
-        List parameters = []
-        parameters.addAll(values ?: [])
+        String query = "SELECT ${selectedColumns} FROM ${table}${where} ORDER BY ${orderColumn} DESC LIMIT ? OFFSET ?"
+        List parameters = new ArrayList(baseArgs)
         parameters << count
         parameters << offset
 
-        List rows = sql.rows(query, parameters)
+        List rows = sql.rows(query.toString(), parameters)
 
         return [
-                page : page,
-                count: count,
-                data : rows
+                page      : page,
+                count     : count,
+                total     : total,
+                totalPages: totalPages,
+                from      : total > 0 ? (offset + 1) : 0,
+                to        : total > 0 ? (offset + rows.size()) : 0,
+                data      : rows
         ]
     }
 

@@ -34,7 +34,7 @@
           <span>Đến</span>
           <input class="pc-input" type="date" ng-model="ctrl.filter.to" ng-change="ctrl.preset='custom'">
         </label>
-        <button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.refresh()" ng-disabled="ctrl.loading">Áp dụng</button>
+        <button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.applyDateRange()" ng-disabled="ctrl.loading">Áp dụng</button>
       </div>
     </div>
   </section>
@@ -277,7 +277,7 @@
         <h2 class="pc-panel-title">Quản lý lệnh rút tiền</h2>
         <p class="pc-panel-sub">Kiểm tra thông tin tài khoản thụ hưởng và xác nhận giải ngân / từ chối hoàn ví</p>
       </div>
-      <span class="pc-badge pc-badge--neutral">{{ctrl.filteredWithdrawals.length}} lệnh</span>
+      <span class="pc-badge pc-badge--neutral">{{ctrl.pagedWithdrawals.total}} lệnh</span>
     </div>
 
     <div class="pc-toolbar">
@@ -285,11 +285,11 @@
         <span class="pc-search-icon">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </span>
-        <input type="text" class="pc-input" ng-model="ctrl.withdrawalQuery" ng-change="ctrl.wPage=0" placeholder="Tìm tên người nhận, ngân hàng, số tài khoản, mã Case…">
-        <button type="button" class="pc-search-clear" ng-if="ctrl.withdrawalQuery" ng-click="ctrl.withdrawalQuery='';ctrl.wPage=0">×</button>
+        <input type="text" class="pc-input" ng-model="ctrl.withdrawalQuery" ng-change="ctrl.onWithdrawalQueryChange()" placeholder="Tìm tên người nhận, ngân hàng, số tài khoản, mã Case…">
+        <button type="button" class="pc-search-clear" ng-if="ctrl.withdrawalQuery" ng-click="ctrl.clearWithdrawalQuery()">×</button>
       </div>
 
-      <select class="pc-select" ng-model="ctrl.filter.status" ng-change="ctrl.load()" aria-label="Lọc trạng thái rút tiền">
+      <select class="pc-select" ng-model="ctrl.filter.status" ng-change="ctrl.onWithdrawalStatusChange()" aria-label="Lọc trạng thái rút tiền">
         <option value="PENDING">Chờ duyệt (PENDING)</option>
         <option value="APPROVED">Đã duyệt · Chờ chi trả (APPROVED)</option>
         <option value="PROCESSING">Đang chuyển khoản (PROCESSING)</option>
@@ -349,12 +349,14 @@
       <p class="pc-empty-desc">Chưa ghi nhận yêu cầu rút tiền theo bộ lọc hiện tại.</p>
     </div>
 
-    <div class="pc-pagination" ng-if="ctrl.pagedWithdrawals.total > ctrl.pagedWithdrawals.size">
+    <div class="pc-pagination" ng-if="ctrl.pagedWithdrawals.total > 0">
       <span>Hiển thị {{ctrl.pagedWithdrawals.from}}–{{ctrl.pagedWithdrawals.to}} / {{ctrl.pagedWithdrawals.total}} lệnh</span>
-      <div class="pc-pagination-controls">
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.wPage = ctrl.wPage - 1; ctrl.updatePages()" ng-disabled="ctrl.pagedWithdrawals.page === 0">← Trước</button>
+      <div class="pc-pagination-controls" ng-if="ctrl.pagedWithdrawals.totalPages > 1">
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToWithdrawalPage(0)" ng-disabled="ctrl.pagedWithdrawals.page === 0">Đầu</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToWithdrawalPage(ctrl.pagedWithdrawals.page - 1)" ng-disabled="ctrl.pagedWithdrawals.page === 0">← Trước</button>
         <span>Trang {{ctrl.pagedWithdrawals.page + 1}} / {{ctrl.pagedWithdrawals.totalPages}}</span>
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.wPage = ctrl.wPage + 1; ctrl.updatePages()" ng-disabled="ctrl.pagedWithdrawals.page + 1 >= ctrl.pagedWithdrawals.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToWithdrawalPage(ctrl.pagedWithdrawals.page + 1)" ng-disabled="ctrl.pagedWithdrawals.page + 1 >= ctrl.pagedWithdrawals.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToWithdrawalPage(ctrl.pagedWithdrawals.totalPages - 1)" ng-disabled="ctrl.pagedWithdrawals.page + 1 >= ctrl.pagedWithdrawals.totalPages">Cuối</button>
       </div>
     </div>
   </section>
@@ -366,7 +368,7 @@
         <h2 class="pc-panel-title">Master Ledger (Sổ cái giao dịch toàn sàn)</h2>
         <p class="pc-panel-sub">Lịch sử ghi nhận bất biến mọi biến động số dư ví User, Provider và Platform</p>
       </div>
-      <span class="pc-badge pc-badge--neutral">{{ctrl.filteredLedger.length}} bút toán</span>
+      <span class="pc-badge pc-badge--neutral">{{ctrl.pagedLedger.total}} bút toán</span>
     </div>
 
     <div class="pc-toolbar">
@@ -374,11 +376,11 @@
         <span class="pc-search-icon">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </span>
-        <input type="text" class="pc-input" ng-model="ctrl.ledgerQuery" ng-change="ctrl.lPage=0" placeholder="Tìm theo tên ví, mã Booking, nội dung diễn giải…">
-        <button type="button" class="pc-search-clear" ng-if="ctrl.ledgerQuery" ng-click="ctrl.ledgerQuery='';ctrl.lPage=0">×</button>
+        <input type="text" class="pc-input" ng-model="ctrl.ledgerQuery" ng-change="ctrl.onLedgerQueryChange()" placeholder="Tìm theo tên ví, mã Booking, nội dung diễn giải…">
+        <button type="button" class="pc-search-clear" ng-if="ctrl.ledgerQuery" ng-click="ctrl.clearLedgerQuery()">×</button>
       </div>
 
-      <select class="pc-select" ng-model="ctrl.filter.type" ng-change="ctrl.load()" aria-label="Lọc loại giao dịch Ledger">
+      <select class="pc-select" ng-model="ctrl.filter.type" ng-change="ctrl.onLedgerTypeChange()" aria-label="Lọc loại giao dịch Ledger">
         <option value="">Tất cả loại giao dịch</option>
         <option value="DEPOSIT">DEPOSIT · Nạp tiền ví</option>
         <option value="ESCROW_HOLD">ESCROW_HOLD · Khóa Escrow</option>
@@ -426,12 +428,14 @@
       <p class="pc-empty-desc">Thử xóa từ khóa tìm kiếm hoặc chọn loại giao dịch khác.</p>
     </div>
 
-    <div class="pc-pagination" ng-if="ctrl.pagedLedger.total > ctrl.pagedLedger.size">
+    <div class="pc-pagination" ng-if="ctrl.pagedLedger.total > 0">
       <span>Hiển thị {{ctrl.pagedLedger.from}}–{{ctrl.pagedLedger.to}} / {{ctrl.pagedLedger.total}} bút toán</span>
-      <div class="pc-pagination-controls">
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.lPage = ctrl.lPage - 1; ctrl.updatePages()" ng-disabled="ctrl.pagedLedger.page === 0">← Trước</button>
+      <div class="pc-pagination-controls" ng-if="ctrl.pagedLedger.totalPages > 1">
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToLedgerPage(0)" ng-disabled="ctrl.pagedLedger.page === 0">Đầu</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToLedgerPage(ctrl.pagedLedger.page - 1)" ng-disabled="ctrl.pagedLedger.page === 0">← Trước</button>
         <span>Trang {{ctrl.pagedLedger.page + 1}} / {{ctrl.pagedLedger.totalPages}}</span>
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.lPage = ctrl.lPage + 1; ctrl.updatePages()" ng-disabled="ctrl.pagedLedger.page + 1 >= ctrl.pagedLedger.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToLedgerPage(ctrl.pagedLedger.page + 1)" ng-disabled="ctrl.pagedLedger.page + 1 >= ctrl.pagedLedger.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToLedgerPage(ctrl.pagedLedger.totalPages - 1)" ng-disabled="ctrl.pagedLedger.page + 1 >= ctrl.pagedLedger.totalPages">Cuối</button>
       </div>
     </div>
   </section>

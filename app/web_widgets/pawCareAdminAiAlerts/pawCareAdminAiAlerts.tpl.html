@@ -30,29 +30,29 @@
   <section class="pc-kpi-grid">
     <div class="pc-kpi-card">
       <div class="pc-kpi-top">
-        <span class="pc-kpi-label">Cảnh báo OPEN (trang này)</span>
+        <span class="pc-kpi-label">Cảnh báo OPEN</span>
         <span class="pc-kpi-icon pc-kpi-icon--amber">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
         </span>
       </div>
       <div class="pc-kpi-value">{{ctrl.stats.open}}</div>
-      <div class="pc-kpi-hint">Đang chờ Admin rà soát</div>
+      <div class="pc-kpi-hint">Toàn hệ thống đang chờ rà soát</div>
     </div>
 
     <div class="pc-kpi-card">
       <div class="pc-kpi-top">
-        <span class="pc-kpi-label">Mức HIGH (trang này)</span>
+        <span class="pc-kpi-label">Mức HIGH</span>
         <span class="pc-kpi-icon pc-kpi-icon--danger">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
         </span>
       </div>
       <div class="pc-kpi-value">{{ctrl.stats.high}}</div>
-      <div class="pc-kpi-hint">Ưu tiên kiểm tra trước</div>
+      <div class="pc-kpi-hint">Tổng cảnh báo mức cao toàn sàn</div>
     </div>
 
     <div class="pc-kpi-card">
       <div class="pc-kpi-top">
-        <span class="pc-kpi-label">Đã duyệt (trang này)</span>
+        <span class="pc-kpi-label">Đã duyệt</span>
         <span class="pc-kpi-icon pc-kpi-icon--success">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
         </span>
@@ -63,13 +63,13 @@
 
     <div class="pc-kpi-card">
       <div class="pc-kpi-top">
-        <span class="pc-kpi-label">Bản ghi trang {{ctrl.page + 1}}</span>
+        <span class="pc-kpi-label">Tổng cảnh báo AI</span>
         <span class="pc-kpi-icon pc-kpi-icon--blue">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
         </span>
       </div>
       <div class="pc-kpi-value">{{ctrl.stats.total}}</div>
-      <div class="pc-kpi-hint">Giới hạn {{ctrl.size}} dòng / trang</div>
+      <div class="pc-kpi-hint">Khớp bộ lọc: {{ctrl.totalElements}} bản ghi ({{ctrl.size}}/trang)</div>
     </div>
   </section>
 
@@ -178,11 +178,14 @@
       </div>
     </div>
 
-    <div class="pc-pagination" ng-if="!ctrl.loading && (ctrl.page > 0 || ctrl.hasMore)">
-      <span>Trang {{ctrl.page + 1}} · Hiển thị {{ctrl.rows.length}} bản ghi</span>
-      <div class="pc-pagination-controls">
+    <div class="pc-pagination" ng-if="!ctrl.loading && ctrl.totalElements > 0">
+      <span>Hiển thị {{ctrl.from}}–{{ctrl.to}} / {{ctrl.totalElements}} cảnh báo</span>
+      <div class="pc-pagination-controls" ng-if="ctrl.totalPages > 1">
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(0)" ng-disabled="ctrl.page === 0">Đầu</button>
         <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.prevPage()" ng-disabled="ctrl.page === 0">← Trước</button>
+        <span>Trang {{ctrl.page + 1}} / {{ctrl.totalPages}}</span>
         <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.nextPage()" ng-disabled="!ctrl.hasMore">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.totalPages - 1)" ng-disabled="!ctrl.hasMore">Cuối</button>
       </div>
     </div>
   </section>

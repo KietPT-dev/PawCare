@@ -63,7 +63,7 @@
         </span>
       </div>
       <div class="pc-kpi-value">{{ctrl.kpi.totalUsers}}</div>
-      <div class="pc-kpi-hint">{{ctrl.kpi.customers}} khách hàng · {{ctrl.kpi.totalProviders}} provider</div>
+      <div class="pc-kpi-hint">{{ctrl.kpi.customers}} khách hàng · {{ctrl.kpi.providerUsers}} provider<span ng-if="ctrl.kpi.admins > 0"> · {{ctrl.kpi.admins}} admin</span></div>
     </div>
 
     <div class="pc-kpi-card pc-kpi-card--clickable" ng-click="ctrl.go('providers')">

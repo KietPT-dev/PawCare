@@ -5,6 +5,10 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
   vm.rows = [];
   vm.page = 0;
   vm.size = 20;
+  vm.totalElements = 0;
+  vm.totalPages = 1;
+  vm.from = 0;
+  vm.to = 0;
   vm.hasMore = false;
   vm.filter = { riskLevel: '', reviewStatus: '', type: '' };
   vm.loading = false;
@@ -150,11 +154,34 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
       vm.error = false;
       if (!keepMessage) vm.message = '';
       vm.rows = Array.isArray(d.items) ? d.items : (Array.isArray(d) ? d : []);
-      vm.hasMore = vm.rows.length >= params.size;
-      computeStats();
+      var size = Number(params.size) || 20;
+      var totalElements = d.totalElements !== undefined ? Number(d.totalElements) : vm.rows.length;
+      var totalPages = d.totalPages !== undefined
+        ? Math.max(1, Number(d.totalPages))
+        : Math.max(1, Math.ceil(totalElements / size));
+      vm.totalElements = totalElements;
+      vm.totalPages = totalPages;
+      vm.from = totalElements > 0 ? (vm.page * size + 1) : 0;
+      vm.to = totalElements > 0 ? (vm.page * size + vm.rows.length) : 0;
+      vm.hasMore = (vm.page + 1) < totalPages;
+
+      if (d.summary && typeof d.summary === 'object') {
+        vm.stats = {
+          total: Number(d.summary.total !== undefined ? d.summary.total : totalElements),
+          open: Number(d.summary.open_count !== undefined ? d.summary.open_count : (d.summary.open || 0)),
+          high: Number(d.summary.high_count !== undefined ? d.summary.high_count : (d.summary.high || 0)),
+          reviewed: Number(d.summary.reviewed_count !== undefined ? d.summary.reviewed_count : (d.summary.reviewed || 0))
+        };
+      } else {
+        computeStats();
+      }
     }, function (r) {
       vm.error = true;
       vm.rows = [];
+      vm.totalElements = 0;
+      vm.totalPages = 1;
+      vm.from = 0;
+      vm.to = 0;
       vm.hasMore = false;
       computeStats();
       vm.message = errText(r, 'Không thể tải danh sách cảnh báo AI.');
@@ -177,6 +204,13 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
 
   vm.nextPage = function () {
     if (vm.hasMore) vm.load(vm.page + 1);
+  };
+
+  vm.goToPage = function (targetPage) {
+    var totalPages = vm.totalPages || 1;
+    var next = Math.max(0, Math.min(Number(targetPage) || 0, totalPages - 1));
+    if (next === vm.page && !vm.error) return;
+    vm.load(next);
   };
 
   vm.loadDetail = function (id) {

@@ -28,7 +28,7 @@
         </span>
       </div>
       <div class="pc-kpi-value">{{ctrl.stats.total}}</div>
-      <div class="pc-kpi-hint">Từ chối: {{ctrl.stats.rejected}}</div>
+      <div class="pc-kpi-hint">{{ctrl.hasActiveFilter ? ('Khớp bộ lọc / ' + ctrl.stats.scopeTotal + ' toàn sàn · ') : ''}}Từ chối: {{ctrl.stats.rejected}}</div>
     </div>
 
     <div class="pc-kpi-card">
@@ -72,19 +72,25 @@
         <span class="pc-search-icon">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </span>
-        <input type="text" class="pc-input" ng-model="ctrl.query" ng-change="ctrl.applyFilter(true)" placeholder="Tìm #ID, Booking, khách hàng, Provider, nội dung…">
+        <input type="text" class="pc-input" ng-model="ctrl.query" ng-change="ctrl.onQueryChange()" placeholder="Tìm #ID, Booking, khách hàng, Provider, nội dung…">
         <button type="button" class="pc-search-clear" ng-if="ctrl.query" ng-click="ctrl.query='';ctrl.applyFilter(true)">×</button>
       </div>
 
       <div class="pc-pills">
-        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === ''}" ng-click="ctrl.statusFilter='';ctrl.applyFilter(true)">Tất cả ({{ctrl.stats.total}})</button>
-        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === 'OPEN'}" ng-click="ctrl.statusFilter='OPEN';ctrl.applyFilter(true)">Mới ({{ctrl.stats.open}})</button>
-        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === 'IN_PROGRESS'}" ng-click="ctrl.statusFilter='IN_PROGRESS';ctrl.applyFilter(true)">Đang xử lý ({{ctrl.stats.inProgress}})</button>
-        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === 'RESOLVED'}" ng-click="ctrl.statusFilter='RESOLVED';ctrl.applyFilter(true)">Đã giải quyết ({{ctrl.stats.resolved}})</button>
-        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === 'REJECTED'}" ng-click="ctrl.statusFilter='REJECTED';ctrl.applyFilter(true)">Từ chối ({{ctrl.stats.rejected}})</button>
+        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === ''}" ng-click="ctrl.statusFilter='';ctrl.applyFilter(true)">Tất cả ({{ctrl.stats.globalTotal}})</button>
+        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === 'OPEN'}" ng-click="ctrl.statusFilter='OPEN';ctrl.applyFilter(true)">Mới ({{ctrl.stats.globalOpen}})</button>
+        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === 'IN_PROGRESS'}" ng-click="ctrl.statusFilter='IN_PROGRESS';ctrl.applyFilter(true)">Đang xử lý ({{ctrl.stats.globalInProgress}})</button>
+        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === 'RESOLVED'}" ng-click="ctrl.statusFilter='RESOLVED';ctrl.applyFilter(true)">Đã giải quyết ({{ctrl.stats.globalResolved}})</button>
+        <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.statusFilter === 'REJECTED'}" ng-click="ctrl.statusFilter='REJECTED';ctrl.applyFilter(true)">Từ chối ({{ctrl.stats.globalRejected}})</button>
       </div>
 
-      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.query || ctrl.statusFilter" ng-click="ctrl.clearFilters()">Xóa lọc</button>
+      <select class="pc-select" ng-model="ctrl.pageSize" ng-change="ctrl.onPageSizeChange()" aria-label="Số dòng mỗi trang">
+        <option ng-value="15">15 / trang</option>
+        <option ng-value="30">30 / trang</option>
+        <option ng-value="50">50 / trang</option>
+      </select>
+
+      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.hasActiveFilter" ng-click="ctrl.clearFilters()">Xóa lọc</button>
     </div>
 
     <div class="pc-loading" ng-if="ctrl.loading">
@@ -146,12 +152,14 @@
       <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.query || ctrl.statusFilter" ng-click="ctrl.clearFilters()">Xóa bộ lọc</button>
     </div>
 
-    <div class="pc-pagination" ng-if="ctrl.paged.total > ctrl.paged.size">
+    <div class="pc-pagination" ng-if="!ctrl.loading && ctrl.paged.total > 0">
       <span>Hiển thị {{ctrl.paged.from}}–{{ctrl.paged.to}} / {{ctrl.paged.total}} khiếu nại</span>
-      <div class="pc-pagination-controls">
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.page = ctrl.page - 1; ctrl.updatePage()" ng-disabled="ctrl.paged.page === 0">← Trước</button>
+      <div class="pc-pagination-controls" ng-if="ctrl.paged.totalPages > 1">
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(0)" ng-disabled="ctrl.paged.page === 0">Đầu</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.page - 1)" ng-disabled="ctrl.paged.page === 0">← Trước</button>
         <span>Trang {{ctrl.paged.page + 1}} / {{ctrl.paged.totalPages}}</span>
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.page = ctrl.page + 1; ctrl.updatePage()" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.page + 1)" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.totalPages - 1)" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Cuối</button>
       </div>
     </div>
   </section>

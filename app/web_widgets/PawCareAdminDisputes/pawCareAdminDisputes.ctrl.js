@@ -1,5 +1,7 @@
 function PawCareAdminDisputesCtrl($scope, $http, $window, $timeout) {
   var vm = this;
+  var searchTimer = null;
+  var latestRequestId = 0;
 
   function utils() {
     return $window.PawCareAdmin || {};
@@ -7,11 +9,12 @@ function PawCareAdminDisputesCtrl($scope, $http, $window, $timeout) {
 
   vm.rows = [];
   vm.histories = [];
-  vm.filtered = [];
   vm.paged = { items: [], page: 0, size: 15, total: 0, totalPages: 1, from: 0, to: 0 };
   vm.query = '';
   vm.scopeFilter = '';
   vm.page = 0;
+  vm.pageSize = 15;
+  vm.hasActiveFilter = false;
   vm.loading = false;
   vm.saving = false;
   vm.message = '';
@@ -19,7 +22,7 @@ function PawCareAdminDisputesCtrl($scope, $http, $window, $timeout) {
   vm.selected = null;
   vm.adminNote = '';
   vm.pendingAction = '';
-  vm.stats = { total: 0, disputed: 0, activeComplaints: 0, frozenEscrow: 0 };
+  vm.stats = { total: 0, filteredTotal: 0, disputed: 0, activeComplaints: 0, frozenEscrow: 0 };
 
   vm.evidenceLoading = false;
   vm.evidenceError = '';
@@ -66,58 +69,44 @@ function PawCareAdminDisputesCtrl($scope, $http, $window, $timeout) {
     vm.message = errText(r, 'Không thể tải tranh chấp.');
   }
 
-  function computeStats() {
-    var disputed = 0, activeComplaints = 0, frozenEscrow = 0;
-    vm.rows.forEach(function (d) {
-      var bst = String(d.booking_status || '').toUpperCase();
-      var cst = String(d.complaint_status || '').toUpperCase();
-      if (bst === 'DISPUTED') {
-        disputed++;
-        frozenEscrow += Number(d.escrow_amount || d.estimated_price || 0);
-      }
-      if (cst === 'OPEN' || cst === 'IN_PROGRESS') {
-        activeComplaints++;
-      }
-    });
-    vm.stats = {
-      total: vm.rows.length,
-      disputed: disputed,
-      activeComplaints: activeComplaints,
-      frozenEscrow: frozenEscrow
-    };
-  }
-
-  vm.updatePage = function () {
-    var U = utils();
-    vm.paged = U.paginate ? U.paginate(vm.filtered, vm.page, 15) : {
-      items: vm.filtered, page: 0, size: 15, total: vm.filtered.length, totalPages: 1, from: 1, to: vm.filtered.length
-    };
-    vm.page = vm.paged.page;
+  vm.onQueryChange = function () {
+    if (searchTimer) $timeout.cancel(searchTimer);
+    searchTimer = $timeout(function () {
+      vm.applyFilter(true);
+    }, 250);
   };
 
   vm.applyFilter = function (resetPage) {
+    if (searchTimer) {
+      $timeout.cancel(searchTimer);
+      searchTimer = null;
+    }
     if (resetPage) vm.page = 0;
-    var q = (vm.query || '').toLowerCase().trim();
-    vm.filtered = vm.rows.filter(function (d) {
-      var bst = String(d.booking_status || '').toUpperCase();
-      if (vm.scopeFilter === 'DISPUTED' && bst !== 'DISPUTED') return false;
-      if (vm.scopeFilter === 'OTHER' && bst === 'DISPUTED') return false;
-      if (q) {
-        var hay = [
-          d.booking_id, d.complaint_id, d.customer_name, d.provider_name,
-          d.content, d.booking_status, d.complaint_status, d.escrow_status
-        ].join(' ').toLowerCase();
-        if (hay.indexOf(q) === -1) return false;
-      }
-      return true;
-    });
-    vm.updatePage();
+    vm.load(null, true);
   };
 
   vm.clearFilters = function () {
+    if (searchTimer) {
+      $timeout.cancel(searchTimer);
+      searchTimer = null;
+    }
     vm.query = '';
     vm.scopeFilter = '';
-    vm.applyFilter(true);
+    vm.page = 0;
+    vm.load(null, false);
+  };
+
+  vm.goToPage = function (targetPage) {
+    var totalPages = vm.paged.totalPages || 1;
+    var next = Math.max(0, Math.min(Number(targetPage) || 0, totalPages - 1));
+    if (next === vm.page && !vm.error) return;
+    vm.page = next;
+    vm.load(null, true);
+  };
+
+  vm.onPageSizeChange = function () {
+    vm.page = 0;
+    vm.load(null, true);
   };
 
   vm.history = function (bookingId) {
@@ -126,16 +115,68 @@ function PawCareAdminDisputesCtrl($scope, $http, $window, $timeout) {
     });
   };
 
-  vm.load = function (afterLoad) {
+  vm.load = function (afterLoad, keepMessage) {
+    var reqId = ++latestRequestId;
+    var q = (vm.query || '').trim();
+    var scope = (vm.scopeFilter || '').trim();
+    var size = Number(vm.pageSize) || 15;
+
+    vm.hasActiveFilter = Boolean(q || scope);
     vm.loading = true;
-    return $http.get('/bonita/API/extension/finance?status=PENDING').then(function (r) {
+
+    var params = {
+      status: 'PENDING',
+      dPage: vm.page,
+      dSize: size,
+      wSize: 1,
+      lSize: 1
+    };
+    if (q) params.dQuery = q;
+    if (scope) params.dScope = scope;
+
+    return $http.get('/bonita/API/extension/finance', { params: params }).then(function (r) {
+      if (reqId !== latestRequestId) return;
+      var data = (r && r.data) || {};
+      var items = Array.isArray(data.disputes) ? data.disputes : [];
       vm.error = false;
-      vm.rows = (r.data && r.data.disputes) || [];
-      vm.histories = (r.data && r.data.histories) || [];
-      computeStats();
-      vm.applyFilter(false);
+      if (!keepMessage) vm.message = '';
+      vm.rows = items;
+      vm.histories = Array.isArray(data.histories) ? data.histories : [];
+
+      var dm = data.disputesMeta || {};
+      var total = dm.total !== undefined ? Number(dm.total) : items.length;
+      var effectivePage = dm.page !== undefined ? Number(dm.page) : vm.page;
+      var totalPages = dm.totalPages !== undefined ? Math.max(1, Number(dm.totalPages)) : Math.max(1, Math.ceil(total / size));
+
+      vm.page = effectivePage;
+      vm.paged = {
+        items: items,
+        page: effectivePage,
+        size: size,
+        total: total,
+        totalPages: totalPages,
+        from: dm.from !== undefined ? Number(dm.from) : (total > 0 ? effectivePage * size + 1 : 0),
+        to: dm.to !== undefined ? Number(dm.to) : (total > 0 ? effectivePage * size + items.length : 0)
+      };
+
+      if (data.disputesStats && typeof data.disputesStats === 'object') {
+        var ds = data.disputesStats;
+        vm.stats = {
+          total: Number(ds.total || 0),
+          filteredTotal: Number(ds.filteredTotal !== undefined ? ds.filteredTotal : total),
+          disputed: Number(ds.disputed || 0),
+          activeComplaints: Number(ds.activeComplaints || 0),
+          frozenEscrow: Number(ds.frozenEscrow || 0)
+        };
+      }
+
       if (typeof afterLoad === 'function') afterLoad();
-    }, err).finally(function () { vm.loading = false; });
+    }, function (r) {
+      if (reqId !== latestRequestId) return;
+      err(r);
+    }).finally(function () {
+      if (reqId === latestRequestId) vm.loading = false;
+    });
   };
 
   vm.loadEvidenceFiles = function () {
@@ -266,21 +307,28 @@ function PawCareAdminDisputesCtrl($scope, $http, $window, $timeout) {
       vm.error = false;
       vm.message = 'Đã xử lý tranh chấp Booking #' + bookingId + '. Số dư ví, ledger và trạng thái booking đã được cập nhật.';
       vm.closeDetail();
-      vm.load();
+      vm.load(null, true);
       notifyBadgesDirty();
     }, err).finally(function () { vm.saving = false; });
   };
 
+  $scope.$on('$destroy', function () {
+    if (searchTimer) $timeout.cancel(searchTimer);
+  });
+
   var UInit = utils();
   if (UInit.bindShellRefresh) {
-    UInit.bindShellRefresh($scope, vm.load);
+    UInit.bindShellRefresh($scope, function () { vm.load(null, false); });
+  }
+
+  var initialRouteParams = UInit.consumeRouteParams ? UInit.consumeRouteParams('disputes') : {};
+  var targetComplaintId = initialRouteParams.complaintId;
+  var targetBookingId = initialRouteParams.bookingId;
+  if (targetComplaintId || targetBookingId) {
+    vm.query = '#' + (targetComplaintId || targetBookingId);
   }
 
   vm.load(function () {
-    var U = utils();
-    var routeParams = U.consumeRouteParams ? U.consumeRouteParams('disputes') : {};
-    var targetComplaintId = routeParams.complaintId;
-    var targetBookingId = routeParams.bookingId;
     if (targetComplaintId || targetBookingId) {
       var found = null;
       for (var i = 0; i < vm.rows.length; i++) {

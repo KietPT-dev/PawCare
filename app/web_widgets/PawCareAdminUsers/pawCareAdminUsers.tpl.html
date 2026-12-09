@@ -28,7 +28,7 @@
         </span>
       </div>
       <div class="pc-kpi-value">{{ctrl.stats.total}}</div>
-      <div class="pc-kpi-hint">Liên kết với Bonita Directory</div>
+      <div class="pc-kpi-hint">{{ctrl.hasActiveFilter ? ('Khớp bộ lọc / ' + ctrl.stats.scopeTotal + ' toàn hệ thống') : 'Liên kết với Bonita Directory'}}</div>
     </div>
 
     <div class="pc-kpi-card">
@@ -72,7 +72,7 @@
         <span class="pc-search-icon">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </span>
-        <input type="text" class="pc-input" ng-model="ctrl.query" ng-change="ctrl.applyFilter(true)" placeholder="Tìm tên, email, số điện thoại, ID…">
+        <input type="text" class="pc-input" ng-model="ctrl.query" ng-change="ctrl.onQueryChange()" placeholder="Tìm tên, email, số điện thoại, #ID…">
         <button type="button" class="pc-search-clear" ng-if="ctrl.query" ng-click="ctrl.query='';ctrl.applyFilter(true)">×</button>
       </div>
 
@@ -88,6 +88,14 @@
         <option value="1">Đang hoạt động</option>
         <option value="0">Đã khóa</option>
       </select>
+
+      <select class="pc-select" ng-model="ctrl.pageSize" ng-change="ctrl.onPageSizeChange()" aria-label="Số dòng mỗi trang">
+        <option ng-value="15">15 / trang</option>
+        <option ng-value="30">30 / trang</option>
+        <option ng-value="50">50 / trang</option>
+      </select>
+
+      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.hasActiveFilter" ng-click="ctrl.clearFilters()">Xóa lọc</button>
     </div>
 
     <div class="pc-loading" ng-if="ctrl.loading">
@@ -150,12 +158,14 @@
       <p class="pc-empty-desc">Thử thay đổi từ khóa tìm kiếm hoặc bộ lọc vai trò.</p>
     </div>
 
-    <div class="pc-pagination" ng-if="ctrl.paged.total > ctrl.paged.size">
+    <div class="pc-pagination" ng-if="!ctrl.loading && ctrl.paged.total > 0">
       <span>Hiển thị {{ctrl.paged.from}}–{{ctrl.paged.to}} / {{ctrl.paged.total}} người dùng</span>
-      <div class="pc-pagination-controls">
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.page = ctrl.page - 1; ctrl.updatePage()" ng-disabled="ctrl.paged.page === 0">← Trước</button>
+      <div class="pc-pagination-controls" ng-if="ctrl.paged.totalPages > 1">
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(0)" ng-disabled="ctrl.paged.page === 0">Đầu</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.page - 1)" ng-disabled="ctrl.paged.page === 0">← Trước</button>
         <span>Trang {{ctrl.paged.page + 1}} / {{ctrl.paged.totalPages}}</span>
-        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.page = ctrl.page + 1; ctrl.updatePage()" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.page + 1)" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Sau →</button>
+        <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.goToPage(ctrl.paged.totalPages - 1)" ng-disabled="ctrl.paged.page + 1 >= ctrl.paged.totalPages">Cuối</button>
       </div>
     </div>
   </section>

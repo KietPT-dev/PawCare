@@ -12,7 +12,7 @@ function PawCareAdminDashboardCtrl($scope, $http, $q, $window) {
   vm.filter = { from: '', to: '' };
 
   vm.kpi = {
-    totalUsers: 0, customers: 0, totalProviders: 0,
+    totalUsers: 0, customers: 0, providerUsers: 0, admins: 0, totalProviders: 0,
     pendingProviders: 0, approvedProviders: 0,
     totalBookings: 0, completedBookings: 0, activeBookings: 0, cancelledBookings: 0,
     reviewCount: 0, avgRating: '0.0', openComplaints: 0, disputes: 0, unreadSupportThreads: 0
@@ -26,11 +26,6 @@ function PawCareAdminDashboardCtrl($scope, $http, $q, $window) {
   vm.totalWorkCount = 0;
   vm.recentBookings = [];
 
-  var allUsers = [];
-  var allProviders = [];
-  var allBookings = [];
-  var allReviews = [];
-  var allComplaints = [];
   var financeData = {};
   var unreadSupportTotal = 0;
 
@@ -66,91 +61,80 @@ function PawCareAdminDashboardCtrl($scope, $http, $q, $window) {
     );
   }
 
-  function inDateRange(val) {
-    if (!vm.filter.from && !vm.filter.to) return true;
-    var U = utils();
-    var key = U.toDateKey ? U.toDateKey(val) : '';
-    if (!key) return false;
-    if (vm.filter.from && key < vm.filter.from) return false;
-    if (vm.filter.to && key > vm.filter.to) return false;
-    return true;
-  }
-
   function recompute() {
-    var customers = allUsers.filter(function (u) { return u.role_code === 'CUSTOMER'; }).length;
-    var providerUsers = allUsers.filter(function (u) { return u.role_code === 'PROVIDER'; }).length;
-    var admins = allUsers.filter(function (u) { return u.role_code === 'ADMIN'; }).length;
+    var db = (financeData && financeData.dashboard) || {};
+    var uStats = db.users || {};
+    var pStats = db.providers || {};
+    var bStats = db.bookings || {};
+    var rStats = db.reviews || {};
+    var cStats = db.complaints || {};
 
-    var pendingProv = allProviders.filter(function (p) { return p.status === 'PENDING' || p.status === 'NEED_MORE_INFO'; }).length;
-    var approvedProv = allProviders.filter(function (p) { return p.status === 'APPROVED'; }).length;
+    var totalUsers = Number(uStats.total || 0);
+    var customers = Number(uStats.customers || 0);
+    var providerUsers = Number(uStats.providers || 0);
+    var admins = Number(uStats.admins || 0);
 
-    var filteredBookings = allBookings.filter(function (b) {
-      return inDateRange(b.created_at || b.booking_start);
-    });
+    var totalProviders = Number(pStats.total !== undefined ? pStats.total : providerUsers);
+    var pendingProv = Number(pStats.pending || 0);
+    var approvedProv = Number(pStats.approved || 0);
 
-    var completedB = 0, activeB = 0, cancelledB = 0;
-    var statusCounts = {};
-    var dailyMap = {};
+    var totalBookings = Number(bStats.total || 0);
+    var completedB = Number(bStats.completed || 0);
+    var activeB = Number(bStats.active || 0);
+    var cancelledB = Number(bStats.cancelled || 0);
 
-    filteredBookings.forEach(function (b) {
-      var st = String(b.status || 'UNKNOWN').toUpperCase();
-      statusCounts[st] = (statusCounts[st] || 0) + 1;
-      if (st === 'COMPLETED') completedB++;
-      else if (st === 'CANCELLED' || st === 'REJECTED') cancelledB++;
-      else activeB++;
+    var reviewCount = Number(rStats.count || 0);
+    var avg = reviewCount > 0 ? Number(rStats.avgRating || 0).toFixed(1) : '0.0';
+    var openComp = Number(cStats.openCount || 0);
 
-      var U = utils();
-      var dKey = U.toDateKey ? U.toDateKey(b.booking_start || b.created_at) : '';
-      if (dKey) {
-        if (!dailyMap[dKey]) dailyMap[dKey] = { fullDate: dKey, count: 0, amount: 0 };
-        dailyMap[dKey].count += 1;
-        dailyMap[dKey].amount += Number(b.estimated_price || 0);
-      }
-    });
-
-    var ratedSum = 0;
-    allReviews.forEach(function (rv) { ratedSum += Number(rv.rating || 0); });
-    var avg = allReviews.length ? (ratedSum / allReviews.length).toFixed(1) : '0.0';
-
-    var openComp = allComplaints.filter(function (c) { return c.status === 'OPEN' || c.status === 'IN_PROGRESS'; }).length;
     var finSummary = (financeData && financeData.summary) || {};
-    var finDisputes = (financeData && financeData.disputes) || [];
+    var disputesCount = Number(
+      (financeData && financeData.disputesStats && financeData.disputesStats.total !== undefined)
+        ? financeData.disputesStats.total
+        : ((financeData && financeData.disputes && financeData.disputes.length) || 0)
+    );
     var pendingWithdrawals = Number(finSummary.pending_count || 0);
 
     vm.kpi = {
-      totalUsers: allUsers.length,
+      totalUsers: totalUsers,
       customers: customers,
-      totalProviders: allProviders.length || providerUsers,
+      providerUsers: providerUsers,
+      admins: admins,
+      totalProviders: totalProviders,
       pendingProviders: pendingProv,
       approvedProviders: approvedProv,
-      totalBookings: filteredBookings.length,
+      totalBookings: totalBookings,
       completedBookings: completedB,
       activeBookings: activeB,
       cancelledBookings: cancelledB,
-      reviewCount: allReviews.length,
+      reviewCount: reviewCount,
       avgRating: avg,
       openComplaints: openComp,
-      disputes: finDisputes.length,
+      disputes: disputesCount,
       unreadSupportThreads: unreadSupportTotal
     };
 
     vm.finance = finSummary;
 
-    // Booking series (chronological, max 12 real dates)
-    var sortedKeys = Object.keys(dailyMap).sort().slice(-12);
-    var maxCount = sortedKeys.reduce(function (m, k) { return Math.max(m, dailyMap[k].count); }, 1);
-    vm.bookingSeries = sortedKeys.map(function (k) {
+    // Booking series across full DB date range (up to 12 most recent active days)
+    var rawDaily = Array.isArray(bStats.dailySeries) ? bStats.dailySeries : [];
+    var maxCount = rawDaily.reduce(function (m, item) {
+      return Math.max(m, Number(item.count || 0));
+    }, 1);
+    vm.bookingSeries = rawDaily.map(function (item) {
+      var k = String(item.day_key || '');
       var pts = k.split('-');
+      var cnt = Number(item.count || 0);
       return {
-        fullDate: pts[2] + '/' + pts[1] + '/' + pts[0],
-        label: pts[2] + '/' + pts[1],
-        count: dailyMap[k].count,
-        amount: dailyMap[k].amount,
-        pct: Math.max(6, Math.round((dailyMap[k].count / maxCount) * 100))
+        fullDate: pts.length === 3 ? (pts[2] + '/' + pts[1] + '/' + pts[0]) : k,
+        label: pts.length === 3 ? (pts[2] + '/' + pts[1]) : k,
+        count: cnt,
+        amount: Number(item.amount || 0),
+        pct: Math.max(6, Math.round((cnt / maxCount) * 100))
       };
     });
 
-    // Status breakdown
+    // Status breakdown across full DB date range
     var toneColors = {
       success: '#10B981',
       warning: '#F59E0B',
@@ -158,36 +142,35 @@ function PawCareAdminDashboardCtrl($scope, $http, $q, $window) {
       danger: '#E11D48',
       neutral: '#64748B'
     };
-    var totalForPct = Math.max(filteredBookings.length, 1);
-    vm.statusBreakdown = Object.keys(statusCounts).sort(function (a, b) {
-      return statusCounts[b] - statusCounts[a];
-    }).map(function (st) {
+    var totalForPct = Math.max(totalBookings, 1);
+    var rawBreakdown = Array.isArray(bStats.statusBreakdown) ? bStats.statusBreakdown : [];
+    vm.statusBreakdown = rawBreakdown.map(function (item) {
+      var st = String(item.status || 'UNKNOWN').toUpperCase();
+      var cnt = Number(item.count || 0);
       var U = utils();
       var tone = U.statusTone ? U.statusTone(st) : 'neutral';
       return {
         status: st,
-        count: statusCounts[st],
-        pct: Math.round((statusCounts[st] / totalForPct) * 100),
+        count: cnt,
+        pct: Math.round((cnt / totalForPct) * 100),
         color: toneColors[tone] || '#64748B'
       };
     });
 
-    // Role breakdown
-    var totalUsersSafe = Math.max(allUsers.length, 1);
+    // Role breakdown across full user_profiles table
+    var totalUsersSafe = Math.max(totalUsers, 1);
     vm.roleBreakdown = [
       { label: 'Khách hàng (CUSTOMER)', count: customers, pct: Math.round((customers / totalUsersSafe) * 100), color: '#167CB7' },
       { label: 'Đối tác (PROVIDER)', count: providerUsers, pct: Math.round((providerUsers / totalUsersSafe) * 100), color: '#0F766E' },
       { label: 'Quản trị viên (ADMIN)', count: admins, pct: Math.round((admins / totalUsersSafe) * 100), color: '#0B3557' }
-    ].filter(function (r) { return r.count > 0 || allUsers.length === 0; });
+    ].filter(function (r) { return r.count > 0 || totalUsers === 0; });
 
-    // Provider status breakdown
-    var provCounts = {};
-    allProviders.forEach(function (p) {
-      var st = String(p.status || 'PENDING').toUpperCase();
-      provCounts[st] = (provCounts[st] || 0) + 1;
-    });
-    vm.providerBreakdown = Object.keys(provCounts).map(function (st) {
-      return { status: st, count: provCounts[st] };
+    // Provider status breakdown across full providers table
+    vm.providerBreakdown = (Array.isArray(pStats.breakdown) ? pStats.breakdown : []).map(function (item) {
+      return {
+        status: String(item.status || 'PENDING').toUpperCase(),
+        count: Number(item.count || 0)
+      };
     });
 
     // Action Queue
@@ -204,18 +187,18 @@ function PawCareAdminDashboardCtrl($scope, $http, $q, $window) {
     if (pendingWithdrawals > 0) {
       queue.push({
         page: 'finance',
-        title: 'Yêu cầu rút tiền chờ chuyển khoản',
+        title: 'Yêu cầu rút tiền chờ xét duyệt',
         subtitle: 'Tổng giá trị đang chờ duyệt: ' + vm.money(finSummary.pending_amount),
         countLabel: pendingWithdrawals + ' lệnh rút',
         badgeClass: 'pc-badge--warning'
       });
     }
-    if (finDisputes.length > 0) {
+    if (disputesCount > 0) {
       queue.push({
         page: 'disputes',
         title: 'Tranh chấp Booking đang giữ Escrow',
         subtitle: 'Cần Admin xem lịch sử và quyết định hoàn tiền hoặc giải ngân',
-        countLabel: finDisputes.length + ' tranh chấp',
+        countLabel: disputesCount + ' tranh chấp',
         badgeClass: 'pc-badge--danger'
       });
     }
@@ -238,10 +221,10 @@ function PawCareAdminDashboardCtrl($scope, $http, $q, $window) {
       });
     }
     vm.workQueue = queue;
-    vm.totalWorkCount = pendingProv + pendingWithdrawals + finDisputes.length + openComp + unreadSupportTotal;
+    vm.totalWorkCount = pendingProv + pendingWithdrawals + disputesCount + openComp + unreadSupportTotal;
 
-    // Recent bookings
-    vm.recentBookings = filteredBookings.slice(0, 6);
+    // Recent bookings (top 6 latest from SQL)
+    vm.recentBookings = Array.isArray(bStats.recent) ? bStats.recent : [];
   }
 
   vm.applyPreset = function (preset) {
@@ -258,33 +241,27 @@ function PawCareAdminDashboardCtrl($scope, $http, $q, $window) {
     vm.error = false;
     vm.message = '';
 
-    var finParams = {};
+    var finParams = {
+      includeDashboard: 'true',
+      wSize: 1,
+      lSize: 1,
+      dSize: 1
+    };
     if (vm.filter.from) finParams.from = vm.filter.from;
     if (vm.filter.to) finParams.to = vm.filter.to;
 
     $q.all([
-      safeGet('/bonita/API/extension/users', { c: 100 }),
-      safeGet('/bonita/API/extension/providers', { c: 100 }),
-      safeGet('/bonita/API/extension/bookings', { c: 100 }),
-      safeGet('/bonita/API/extension/reviews', { c: 100 }),
-      safeGet('/bonita/API/extension/complaints', { c: 100 }),
       safeGet('/bonita/API/extension/finance', finParams),
       safeGet('/bonita/API/extension/dispute-evidence', { mode: 'threads', page: 0, size: 1 })
     ]).then(function (res) {
-      var anyOk = res.some(function (x) { return x.ok; });
-      if (!anyOk) {
+      if (!res[0].ok) {
         vm.error = true;
         var U = utils();
         vm.message = U.errorText ? U.errorText(res[0].response, 'Không thể kết nối API quản trị.') : 'Không thể tải số liệu.';
         return;
       }
-      allUsers = res[0].ok && res[0].data && res[0].data.data ? res[0].data.data : [];
-      allProviders = res[1].ok && res[1].data && res[1].data.data ? res[1].data.data : [];
-      allBookings = res[2].ok && res[2].data && res[2].data.data ? res[2].data.data : [];
-      allReviews = res[3].ok && res[3].data && res[3].data.data ? res[3].data.data : [];
-      allComplaints = res[4].ok && res[4].data && res[4].data.data ? res[4].data.data : [];
-      financeData = res[5].ok && res[5].data ? res[5].data : {};
-      unreadSupportTotal = res[6].ok && res[6].data && res[6].data.summary ? Number(res[6].data.summary.unreadThreads || 0) : 0;
+      financeData = res[0].data || {};
+      unreadSupportTotal = res[1].ok && res[1].data && res[1].data.summary ? Number(res[1].data.summary.unreadThreads || 0) : 0;
 
       recompute();
     }).finally(function () {

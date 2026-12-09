@@ -305,26 +305,44 @@ function PawCareAdminShellCtrl($scope, $http, $window, $timeout, $sce) {
   };
 
   function loadMetaBadges() {
-    $http.get('/bonita/API/extension/notifications?all=true').then(function (r) {
+    $http.get('/bonita/API/extension/notifications', { params: { all: 'true', c: 20 } }).then(function (r) {
       var rows = (r.data && r.data.data) || [];
       vm.notifications = rows;
-      vm.unreadNotifCount = rows.filter(function (x) { return !x.is_read || x.is_read === 0; }).length;
+      vm.unreadNotifCount = (r.data && r.data.unreadCount !== undefined)
+        ? Number(r.data.unreadCount || 0)
+        : rows.filter(function (x) { return !x.is_read || x.is_read === 0; }).length;
     }, function () {});
 
-    $http.get('/bonita/API/extension/providers').then(function (r) {
-      var rows = (r.data && r.data.data) || [];
-      vm.badges.providers = rows.filter(function (p) { return p.status === 'PENDING' || p.status === 'NEED_MORE_INFO'; }).length;
+    $http.get('/bonita/API/extension/providers', { params: { c: 1 } }).then(function (r) {
+      var st = r.data && r.data.stats;
+      if (st && (st.globalPending !== undefined || st.pending !== undefined)) {
+        vm.badges.providers = Number(st.globalPending !== undefined ? st.globalPending : st.pending) || 0;
+      } else {
+        var rows = (r.data && r.data.data) || [];
+        vm.badges.providers = rows.filter(function (p) { return p.status === 'PENDING' || p.status === 'NEED_MORE_INFO'; }).length;
+      }
     }, function () {});
 
-    $http.get('/bonita/API/extension/finance?status=PENDING').then(function (r) {
+    $http.get('/bonita/API/extension/finance', { params: { status: 'PENDING', wSize: 1, lSize: 1, dSize: 1 } }).then(function (r) {
       var d = r.data || {};
-      vm.badges.finance = (d.summary && Number(d.summary.pending_count || 0)) || ((d.withdrawals || []).filter(function (w) { return w.status === 'PENDING'; }).length);
-      vm.badges.disputes = (d.disputes || []).length;
+      vm.badges.finance = (d.summary && d.summary.pending_count !== undefined)
+        ? Number(d.summary.pending_count || 0)
+        : ((d.withdrawals || []).filter(function (w) { return w.status === 'PENDING'; }).length);
+      vm.badges.disputes = (d.disputesStats && d.disputesStats.total !== undefined)
+        ? Number(d.disputesStats.total || 0)
+        : (d.disputes || []).length;
     }, function () {});
 
-    $http.get('/bonita/API/extension/complaints').then(function (r) {
-      var rows = (r.data && r.data.data) || [];
-      vm.badges.complaints = rows.filter(function (c) { return c.status === 'OPEN' || c.status === 'IN_PROGRESS'; }).length;
+    $http.get('/bonita/API/extension/complaints', { params: { c: 1 } }).then(function (r) {
+      var st = r.data && r.data.stats;
+      if (st && (st.globalOpen !== undefined || st.open !== undefined)) {
+        var openCount = Number(st.globalOpen !== undefined ? st.globalOpen : st.open) || 0;
+        var inProgCount = Number(st.globalInProgress !== undefined ? st.globalInProgress : st.inProgress) || 0;
+        vm.badges.complaints = openCount + inProgCount;
+      } else {
+        var rows = (r.data && r.data.data) || [];
+        vm.badges.complaints = rows.filter(function (c) { return c.status === 'OPEN' || c.status === 'IN_PROGRESS'; }).length;
+      }
     }, function () {});
 
     $http.get('/bonita/API/extension/dispute-evidence', { params: { mode: 'threads', page: 0, size: 1 }, cache: false }).then(function (r) {
@@ -332,9 +350,15 @@ function PawCareAdminShellCtrl($scope, $http, $window, $timeout, $sce) {
       vm.badges['support-chat'] = Number(summary.unreadThreads || 0);
     }, function () {});
 
-    $http.get('/bonita/API/extension/ai-risk-scores', { params: { reviewStatus: 'OPEN', page: 0, size: 50 }, withCredentials: true }).then(function (r) {
-      var items = (r.data && r.data.items) || [];
-      vm.badges['ai-alerts'] = items.length;
+    $http.get('/bonita/API/extension/ai-risk-scores', { params: { reviewStatus: 'OPEN', page: 0, size: 1 }, withCredentials: true }).then(function (r) {
+      var d = r.data || {};
+      if (d.totalElements !== undefined) {
+        vm.badges['ai-alerts'] = Number(d.totalElements || 0);
+      } else if (d.summary && d.summary.open_count !== undefined) {
+        vm.badges['ai-alerts'] = Number(d.summary.open_count || 0);
+      } else {
+        vm.badges['ai-alerts'] = ((d.items) || []).length;
+      }
     }, function () {});
   }
 
