@@ -2928,7 +2928,7 @@ class PawcareService {
                 sql.executeInsert('''INSERT INTO wallet_transactions
                     (wallet_id, booking_id, type, amount, balance_before, balance_after, description)
                     VALUES (?, ?, 'ESCROW_RELEASE', ?, ?, ?, ?)''',
-                    [wallet.id, complaint.booking_id, amount, available, available + amount, "Admin dispute refund #${complaintId}: ${note}"])
+                    [wallet.id, complaint.booking_id, amount, available, available + amount, "Admin dispute refund #${complaintId}: ${note}".toString()])
                 sql.executeUpdate("UPDATE bookings SET status = 'CANCELLED', cancel_reason = ? WHERE id = ?", ['Admin dispute refund', booking.id])
             } else {
                 Map provider = sql.firstRow("SELECT * FROM wallets WHERE owner_type = 'PROVIDER' AND owner_id = ? FOR UPDATE", [booking.provider_id])
@@ -2940,11 +2940,11 @@ class PawcareService {
                 BigDecimal providerAvailable = provider.available_balance as BigDecimal
                 BigDecimal platformAvailable = platform.available_balance as BigDecimal
                 sql.executeUpdate('UPDATE wallets SET locked_balance = locked_balance - ? WHERE id = ?', [amount, wallet.id])
-                sql.executeInsert("INSERT INTO wallet_transactions (wallet_id,booking_id,type,amount,balance_before,balance_after,description) VALUES (?,?, 'ESCROW_RELEASE', ?,?,?,?)", [wallet.id, booking.id, amount.negate(), locked, locked - amount, "Escrow settled after dispute #${complaintId}"])
+                sql.executeInsert("INSERT INTO wallet_transactions (wallet_id,booking_id,type,amount,balance_before,balance_after,description) VALUES (?,?, 'ESCROW_RELEASE', ?,?,?,?)", [wallet.id, booking.id, amount.negate(), locked, locked - amount, "Escrow settled after dispute #${complaintId}".toString()])
                 sql.executeUpdate('UPDATE wallets SET available_balance = available_balance + ? WHERE id = ?', [payout, provider.id])
-                sql.executeInsert("INSERT INTO wallet_transactions (wallet_id,booking_id,type,amount,balance_before,balance_after,description) VALUES (?,?, 'PROVIDER_PAYOUT', ?,?,?,?)", [provider.id, booking.id, payout, providerAvailable, providerAvailable + payout, "Provider payout after dispute #${complaintId}"])
+                sql.executeInsert("INSERT INTO wallet_transactions (wallet_id,booking_id,type,amount,balance_before,balance_after,description) VALUES (?,?, 'PROVIDER_PAYOUT', ?,?,?,?)", [provider.id, booking.id, payout, providerAvailable, providerAvailable + payout, "Provider payout after dispute #${complaintId}".toString()])
                 sql.executeUpdate('UPDATE wallets SET available_balance = available_balance + ? WHERE id = ?', [fee, platform.id])
-                sql.executeInsert("INSERT INTO wallet_transactions (wallet_id,booking_id,type,amount,balance_before,balance_after,description) VALUES (?,?, 'COMMISSION_FEE', ?,?,?,?)", [platform.id, booking.id, fee, platformAvailable, platformAvailable + fee, "Platform commission after dispute #${complaintId}"])
+                sql.executeInsert("INSERT INTO wallet_transactions (wallet_id,booking_id,type,amount,balance_before,balance_after,description) VALUES (?,?, 'COMMISSION_FEE', ?,?,?,?)", [platform.id, booking.id, fee, platformAvailable, platformAvailable + fee, "Platform commission after dispute #${complaintId}".toString()])
                 sql.executeUpdate("UPDATE bookings SET status = 'COMPLETED' WHERE id = ?", [booking.id])
             }
             sql.executeUpdate("UPDATE payment_deposits SET status = 'EXPIRED' WHERE id = ?", [deposit.id])

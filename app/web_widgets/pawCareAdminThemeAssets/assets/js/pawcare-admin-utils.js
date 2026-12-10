@@ -281,6 +281,17 @@
     return 'pawcare-admin';
   }
 
+  function resolveRouteToken(appToken, pageToken) {
+    if (appToken !== 'PawCare') return pageToken;
+    var routes = {
+      dashboard: 'PawCare-page', users: 'User-page', providers: 'Provider-page',
+      categories: 'Categories-page', bookings: 'Bookings-page', complaints: 'Complanits-page',
+      finance: 'Finance-page', disputes: 'Disputes-page', 'support-chat': 'Conersation-Report-page',
+      'ai-alerts': 'AI-Alerts', 'ai-recommendations': 'AI-Recommend-page'
+    };
+    return routes[pageToken] || pageToken;
+  }
+
   function navigate(pageToken, params) {
     var targetToken = normalizePageToken(pageToken);
     if (!targetToken) return;
@@ -313,13 +324,13 @@
           return;
         }
         var parentAppToken = resolveAppTokenFromWindow(window.parent);
-        window.parent.location.assign('/bonita/apps/' + encodeURIComponent(parentAppToken) + '/' + encodeURIComponent(targetToken) + '/' + qs);
+        window.parent.location.assign('/bonita/apps/' + encodeURIComponent(parentAppToken) + '/' + encodeURIComponent(resolveRouteToken(parentAppToken, targetToken)) + '/' + qs);
         return;
       }
     } catch (e) {}
 
     var appToken = resolveAppTokenFromWindow(window);
-    window.location.assign('/bonita/apps/' + encodeURIComponent(appToken) + '/' + encodeURIComponent(targetToken) + '/' + qs);
+    window.location.assign('/bonita/apps/' + encodeURIComponent(appToken) + '/' + encodeURIComponent(resolveRouteToken(appToken, targetToken)) + '/' + qs);
   }
 
   function parseSearchString(search) {
