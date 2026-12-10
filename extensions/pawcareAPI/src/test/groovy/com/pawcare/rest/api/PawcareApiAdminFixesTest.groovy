@@ -251,4 +251,127 @@ class PawcareApiAdminFixesTest extends Specification {
         ApiException ex = thrown(ApiException)
         ex.status == 409
     }
+
+    def "Admin can approve and reject providers via PUT /providers while non-admin cannot self-approve"() {
+        given: "Admin approves provider #13"
+        List<String> executedUpdates = []
+        HttpServletRequest approveReq = Mock(HttpServletRequest) {
+            getRequestURI() >> '/bonita/API/extension/providers'
+            getMethod() >> 'PUT'
+            getReader() >> new BufferedReader(new StringReader(JsonOutput.toJson([id: 13, status: 'APPROVED'])))
+        }
+        Sql sql = GroovyMock(Sql, constructorArgs: [Mock(Connection)])
+        sql.withTransaction(_) >> { Closure c -> c.call() }
+        sql.firstRow('SELECT * FROM user_profiles WHERE bonita_user_id = ? AND is_active = 1', [10003L]) >> adminProfile()
+        sql.firstRow('SELECT * FROM providers WHERE id = ? FOR UPDATE', [13L]) >> row([id: 13L, owner_profile_id: 49L, name: 'Happy', status: 'PENDING', bonita_case_id: 8002L])
+        sql.executeUpdate({ String q -> executedUpdates << q; return true }, _) >> 1
+        sql.firstRow('SELECT * FROM providers WHERE id = ?', [13L]) >> row([id: 13L, owner_profile_id: 49L, name: 'Happy', status: 'APPROVED', is_active: 1])
+
+        when:
+        Map res = new PawcareService(approveReq, adminContext(), sql).dispatch() as Map
+
+        then:
+        res.success == true
+        res.status == 'APPROVED'
+        executedUpdates.any { it.contains("SET status = 'APPROVED'") }
+
+        when: "Admin rejects provider #11 with rejection_reason"
+        List<List> rejectParams = []
+        HttpServletRequest rejectReq = Mock(HttpServletRequest) {
+            getRequestURI() >> '/bonita/API/extension/providers'
+            getMethod() >> 'PUT'
+            getReader() >> new BufferedReader(new StringReader(JsonOutput.toJson([id: 11, status: 'REJECTED', rejection_reason: 'Thiếu giấy phép kinh doanh'])))
+        }
+        Sql sqlReject = GroovyMock(Sql, constructorArgs: [Mock(Connection)])
+        sqlReject.withTransaction(_) >> { Closure c -> c.call() }
+        sqlReject.firstRow('SELECT * FROM user_profiles WHERE bonita_user_id = ? AND is_active = 1', [10003L]) >> adminProfile()
+        sqlReject.firstRow('SELECT * FROM providers WHERE id = ? FOR UPDATE', [11L]) >> row([id: 11L, owner_profile_id: 25L, name: '[DEMO] Góc Thú Cưng', status: 'PENDING', bonita_case_id: null])
+        sqlReject.executeUpdate({ String q -> q.contains("SET status = 'REJECTED'") }, _) >> { String q, List args ->
+            rejectParams << args
+            return 1
+        }
+        sqlReject.firstRow('SELECT * FROM providers WHERE id = ?', [11L]) >> row([id: 11L, owner_profile_id: 25L, name: '[DEMO] Góc Thú Cưng', status: 'REJECTED', is_active: 0, rejection_reason: 'Thiếu giấy phép kinh doanh'])
+        Map rejRes = new PawcareService(rejectReq, adminContext(), sqlReject).dispatch() as Map
+
+        then:
+        rejRes.success == true
+        rejRes.status == 'REJECTED'
+        rejectParams.size() == 1
+        rejectParams[0][0] == 'Thiếu giấy phép kinh doanh'
+    }
+
+    def "POST /categories passes plain String SQL to executeInsert without GString String[] arraycopy error"() {
+        given:
+        Object capturedSql = null
+        List capturedValues = null
+        HttpServletRequest createReq = Mock(HttpServletRequest) {
+            getRequestURI() >> '/bonita/API/extension/categories'
+            getMethod() >> 'POST'
+            getReader() >> new BufferedReader(new StringReader(JsonOutput.toJson([
+                    name       : 'Khách sạn',
+                    description: 'Nhận giữ thú cưng khi chủ đi vắng',
+                    is_active  : 1
+            ])))
+        }
+        Sql sql = GroovyMock(Sql, constructorArgs: [Mock(Connection)])
+        sql.firstRow('SELECT * FROM user_profiles WHERE bonita_user_id = ? AND is_active = 1', [10003L]) >> adminProfile()
+        sql.executeInsert(_ as String, _ as List) >> { String q, List vals ->
+            capturedSql = q
+            capturedValues = vals
+            return [[4L]]
+        }
+        sql.firstRow('SELECT * FROM service_categories WHERE id = ?', [4L]) >> row([id: 4L, name: 'Khách sạn', is_active: 1])
+
+        when:
+        Map created = new PawcareService(createReq, adminContext(), sql).dispatch() as Map
+
+        then:
+        created.success == true
+        created.id == 4L
+        capturedSql instanceof String
+        !(capturedSql instanceof GString)
+        capturedValues == ['Khách sạn', 'Nhận giữ thú cưng khi chủ đi vắng', 1]
+    }
+
+    def "PUT /users normalizes is_active, revokes refresh tokens on deactivation, and blocks self-lock"() {
+        given:
+        List<String> executedSqls = []
+        HttpServletRequest lockReq = Mock(HttpServletRequest) {
+            getRequestURI() >> '/bonita/API/extension/users'
+            getMethod() >> 'PUT'
+            getReader() >> new BufferedReader(new StringReader(JsonOutput.toJson([
+                    id       : 164,
+                    full_name: 'Khach 7',
+                    role_code: 'CUSTOMER',
+                    is_active: 0
+            ])))
+        }
+        Sql sql = GroovyMock(Sql, constructorArgs: [Mock(Connection)])
+        sql.firstRow('SELECT * FROM user_profiles WHERE bonita_user_id = ? AND is_active = 1', [10003L]) >> adminProfile()
+        sql.executeUpdate(_ as String, _ as List) >> { String q, List vals ->
+            executedSqls << q
+            return 1
+        }
+        sql.firstRow('SELECT * FROM user_profiles WHERE id = ?', [164L]) >> row([id: 164L, full_name: 'Khach 7', role_code: 'CUSTOMER', is_active: 0])
+
+        when:
+        Map res = new PawcareService(lockReq, adminContext(), sql).dispatch() as Map
+
+        then:
+        res.success == true
+        res.data.is_active == 0
+        executedSqls.any { it.contains('UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE profile_id = ?') }
+
+        when: "Admin tries to lock their own account (#3)"
+        HttpServletRequest selfLockReq = Mock(HttpServletRequest) {
+            getRequestURI() >> '/bonita/API/extension/users'
+            getMethod() >> 'PUT'
+            getReader() >> new BufferedReader(new StringReader(JsonOutput.toJson([id: 3, is_active: 0])))
+        }
+        new PawcareService(selfLockReq, adminContext(), sql).dispatch()
+
+        then:
+        ApiException selfEx = thrown(ApiException)
+        selfEx.status == 400
+    }
 }

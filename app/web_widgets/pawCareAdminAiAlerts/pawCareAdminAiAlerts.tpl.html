@@ -76,6 +76,14 @@
   <!-- Filters & Table -->
   <section class="pc-panel" style="margin-bottom:0;">
     <div class="pc-toolbar">
+      <div class="pc-search-box">
+        <span class="pc-search-icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </span>
+        <input type="text" class="pc-input" ng-model="ctrl.query" ng-change="ctrl.onQueryChange()" placeholder="Tìm #Score, #Booking, mã PAW, tên cửa hàng…">
+        <button type="button" class="pc-search-clear" ng-if="ctrl.query" ng-click="ctrl.query='';ctrl.load(0)">×</button>
+      </div>
+
       <div class="pc-pills">
         <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.filter.riskLevel === ''}" ng-click="ctrl.setRiskLevel('')">Tất cả mức</button>
         <button type="button" class="pc-pill" ng-class="{'is-active': ctrl.filter.riskLevel === 'HIGH'}" ng-click="ctrl.setRiskLevel('HIGH')">HIGH</button>
@@ -104,7 +112,7 @@
         <option ng-value="100">100 / trang</option>
       </select>
 
-      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.filter.riskLevel || ctrl.filter.reviewStatus || ctrl.filter.type" ng-click="ctrl.clearFilters()">Xóa lọc</button>
+      <button type="button" class="pc-btn pc-btn--sm" ng-if="ctrl.query || ctrl.filter.riskLevel || ctrl.filter.reviewStatus || ctrl.filter.type" ng-click="ctrl.clearFilters()">Xóa lọc</button>
     </div>
 
     <div class="pc-loading" ng-if="ctrl.loading">
@@ -137,8 +145,10 @@
               <span class="pc-cell-sub">{{item.model_name}} · {{item.model_version}}</span>
             </td>
             <td>
-              <span class="pc-cell-primary pc-num">{{ctrl.safeRef(item.aggregate_type, item.aggregate_id)}}</span>
-              <span class="pc-cell-sub">Chỉ mã tham chiếu</span>
+              <span class="pc-cell-primary pc-num">{{ctrl.safeRef(item.aggregate_type, item.aggregate_id)}}<span ng-if="item.payment_code"> · {{item.payment_code}}</span></span>
+              <span class="pc-cell-sub" ng-if="item.booking_id">Booking #{{item.booking_id}}<span ng-if="item.provider_name"> · Cửa hàng: <strong>{{item.provider_name}}</strong></span></span>
+              <span class="pc-cell-sub" ng-if="item.booking_start">Lịch hẹn: {{ctrl.formatDateTime(item.booking_start)}}<span ng-if="item.deposit_amount"> · {{ctrl.money(item.deposit_amount)}}</span></span>
+              <span class="pc-cell-sub" ng-if="!item.booking_id"><span ng-if="item.deposit_amount">{{ctrl.money(item.deposit_amount)}} · </span>Chỉ mã tham chiếu an toàn</span>
             </td>
             <td style="min-width:120px;">
               <div class="pc-num" style="font-weight:700;color:#0B3557;">{{ctrl.formatScore(item.risk_score)}}</div>
@@ -231,7 +241,8 @@
             </div>
             <div class="pc-desc-item">
               <div class="pc-desc-label">Loại giao dịch &amp; Tham chiếu</div>
-              <div class="pc-desc-val">{{ctrl.eventLabel(ctrl.selectedDetail)}} · <span class="pc-num">{{ctrl.safeRef(ctrl.selectedDetail.aggregate_type, ctrl.selectedDetail.aggregate_id)}}</span></div>
+              <div class="pc-desc-val">{{ctrl.eventLabel(ctrl.selectedDetail)}} · <span class="pc-num">{{ctrl.safeRef(ctrl.selectedDetail.aggregate_type, ctrl.selectedDetail.aggregate_id)}}</span><span ng-if="ctrl.selectedDetail.payment_code" class="pc-num"> ({{ctrl.selectedDetail.payment_code}})</span></div>
+              <div class="pc-cell-sub" ng-if="ctrl.selectedDetail.booking_id">Booking #{{ctrl.selectedDetail.booking_id}}<span ng-if="ctrl.selectedDetail.provider_name"> · Cửa hàng: {{ctrl.selectedDetail.provider_name}}</span><span ng-if="ctrl.selectedDetail.booking_start"> · Lịch hẹn: {{ctrl.formatDateTime(ctrl.selectedDetail.booking_start)}}</span></div>
             </div>
             <div class="pc-desc-item">
               <div class="pc-desc-label">Trạng thái review hiện tại</div>

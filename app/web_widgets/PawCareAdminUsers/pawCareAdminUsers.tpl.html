@@ -127,7 +127,7 @@
               <span class="pc-cell-sub">{{u.phone || 'Chưa cập nhật SĐT'}}</span>
             </td>
             <td>
-              <select class="pc-select pc-select--sm" ng-model="u.role_code" aria-label="Chọn vai trò">
+              <select class="pc-select pc-select--sm" ng-model="u.role_code" ng-change="ctrl.onRowEdit(u)" aria-label="Chọn vai trò">
                 <option value="ADMIN">ADMIN</option>
                 <option value="PROVIDER">PROVIDER</option>
                 <option value="CUSTOMER">CUSTOMER</option>
@@ -135,15 +135,19 @@
             </td>
             <td>
               <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:500;cursor:pointer;white-space:nowrap;">
-                <input type="checkbox" ng-model="u.is_active" ng-true-value="1" ng-false-value="0">
+                <input type="checkbox" ng-model="u.is_active" ng-true-value="1" ng-false-value="0" ng-change="ctrl.onRowEdit(u)">
                 <span ng-class="u.is_active ? 'pc-badge pc-badge--success' : 'pc-badge pc-badge--danger'">
                   <span class="pc-badge-dot"></span>{{u.is_active ? 'Hoạt động' : 'Đã khóa'}}
                 </span>
               </label>
+              <span class="pc-cell-sub" ng-if="ctrl.isDirty(u)" style="color:#B45309;font-weight:600;">Chưa bấm Lưu</span>
             </td>
             <td class="pc-text-right" style="white-space:nowrap;">
+              <span class="pc-badge pc-badge--success" ng-if="ctrl.savedId === u.id && !ctrl.isDirty(u)" style="margin-right:4px;">✓ Đã lưu</span>
               <button type="button" class="pc-btn pc-btn--sm" ng-click="ctrl.selected = u">Chi tiết</button>
-              <button type="button" class="pc-btn pc-btn--primary pc-btn--sm" ng-click="ctrl.save(u)">Lưu</button>
+              <button type="button" class="pc-btn pc-btn--primary pc-btn--sm" ng-click="ctrl.save(u)" ng-disabled="ctrl.savingId === u.id">
+                {{ctrl.savingId === u.id ? 'Đang lưu…' : 'Lưu'}}
+              </button>
             </td>
           </tr>
         </tbody>
@@ -216,5 +220,12 @@
         <button type="button" class="pc-btn pc-btn--primary" ng-click="ctrl.selected=null">Đóng</button>
       </div>
     </div>
+  </div>
+
+  <!-- Floating Toast Feedback (always visible regardless of scroll position) -->
+  <div ng-if="ctrl.toast"
+       ng-style="{'position':'fixed','right':'24px','bottom':'24px','z-index':'1300','max-width':'420px','padding':'12px 16px','border-radius':'12px','box-shadow':'0 12px 28px rgba(11,53,87,0.18)','display':'flex','align-items':'center','gap':'10px','font-size':'13px','font-weight':'600','background': ctrl.toastError ? '#FFF1F2' : '#ECFDF5','border': ctrl.toastError ? '1px solid #FECDD3' : '1px solid #A7F3D0','color': ctrl.toastError ? '#9F1239' : '#065F46'}">
+    <span>{{ctrl.toastError ? '⚠' : '✓'}} {{ctrl.toast}}</span>
+    <button type="button" class="pc-btn pc-btn--sm" style="margin-left:auto;" ng-click="ctrl.toast=''">Đóng</button>
   </div>
 </div>

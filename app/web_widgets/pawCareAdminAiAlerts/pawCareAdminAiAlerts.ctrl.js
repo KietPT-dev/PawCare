@@ -1,10 +1,12 @@
-function PawCareAdminAiAlertsCtrl($scope, $http) {
+function PawCareAdminAiAlertsCtrl($scope, $http, $timeout) {
   var vm = this;
   var U = window.PawCareAdmin || {};
+  var searchTimer = null;
 
   vm.rows = [];
   vm.page = 0;
   vm.size = 20;
+  vm.query = '';
   vm.totalElements = 0;
   vm.totalPages = 1;
   vm.from = 0;
@@ -26,6 +28,10 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
 
   vm.unknown = function (v, fallback) {
     return v === null || v === undefined || v === '' ? (fallback || 'Không có dữ liệu') : v;
+  };
+  vm.money = function (v) {
+    if (v === null || v === undefined || v === '') return '';
+    return U.formatMoney ? U.formatMoney(v) : (Number(v || 0).toLocaleString('vi-VN') + ' ₫');
   };
   vm.formatDateTime = function (v) { return v ? (U.formatDateTime ? U.formatDateTime(v) : String(v)) : 'Chưa có dữ liệu'; };
   vm.statusLabel = function (s) { return s ? (U.statusLabel ? U.statusLabel(s) : s) : 'Chưa có dữ liệu'; };
@@ -145,6 +151,7 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
     if (vm.filter.riskLevel) params.riskLevel = vm.filter.riskLevel;
     if (vm.filter.reviewStatus) params.reviewStatus = vm.filter.reviewStatus;
     if (vm.filter.type) params.type = vm.filter.type;
+    if ((vm.query || '').trim()) params.q = vm.query.trim();
 
     return $http.get('/bonita/API/extension/ai-risk-scores', {
       params: params,
@@ -188,12 +195,21 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
     }).finally(function () { vm.loading = false; });
   };
 
+  vm.onQueryChange = function () {
+    if (searchTimer) $timeout.cancel(searchTimer);
+    searchTimer = $timeout(function () {
+      vm.load(0);
+    }, 250);
+  };
+
   vm.setRiskLevel = function (level) {
     vm.filter.riskLevel = level;
     vm.load(0);
   };
 
   vm.clearFilters = function () {
+    if (searchTimer) $timeout.cancel(searchTimer);
+    vm.query = '';
     vm.filter = { riskLevel: '', reviewStatus: '', type: '' };
     vm.load(0);
   };
@@ -280,6 +296,10 @@ function PawCareAdminAiAlertsCtrl($scope, $http) {
       vm.detailError = errText(r, 'Không thể gửi kết quả duyệt cảnh báo AI.');
     }).finally(function () { vm.saving = false; });
   };
+
+  $scope.$on('$destroy', function () {
+    if (searchTimer) $timeout.cancel(searchTimer);
+  });
 
   if (U.bindShellRefresh) {
     U.bindShellRefresh($scope, function () { vm.load(vm.page); });

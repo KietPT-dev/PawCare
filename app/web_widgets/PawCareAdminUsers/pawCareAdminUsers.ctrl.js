@@ -2,6 +2,8 @@ function PawCareAdminUsersCtrl($scope, $http, $timeout) {
   var vm = this;
   var U = window.PawCareAdmin || {};
   var searchTimer = null;
+  var toastTimer = null;
+  var savedTimer = null;
   var latestRequestId = 0;
 
   vm.rows = [];
@@ -13,18 +15,45 @@ function PawCareAdminUsersCtrl($scope, $http, $timeout) {
   vm.pageSize = 15;
   vm.hasActiveFilter = false;
   vm.loading = false;
+  vm.savingId = null;
+  vm.savedId = null;
   vm.message = '';
   vm.error = false;
+  vm.toast = '';
+  vm.toastError = false;
   vm.selected = null;
   vm.stats = { total: 0, scopeTotal: 0, customers: 0, providers: 0, admins: 0, active: 0 };
 
   vm.formatDateTime = function (v) { return U.formatDateTime ? U.formatDateTime(v) : String(v || '—'); };
   vm.statusClass = function (s) { return U.statusClass ? U.statusClass(s) : 'pc-badge'; };
 
+  function showToast(msg, isError) {
+    vm.toast = msg || '';
+    vm.toastError = !!isError;
+    if (toastTimer) $timeout.cancel(toastTimer);
+    if (vm.toast) {
+      toastTimer = $timeout(function () {
+        vm.toast = '';
+      }, 4000);
+    }
+  }
+
   function err(r) {
     vm.error = true;
-    vm.message = U.errorText ? U.errorText(r, 'Không thể tải người dùng.') : 'Không thể tải người dùng.';
+    vm.message = U.errorText ? U.errorText(r, 'Không thể tải hoặc cập nhật người dùng.') : 'Không thể tải hoặc cập nhật người dùng.';
+    showToast(vm.message, true);
   }
+
+  vm.isDirty = function (u) {
+    if (!u) return false;
+    return Number(u.is_active) !== Number(u._origActive) || u.role_code !== u._origRole;
+  };
+
+  vm.onRowEdit = function (u) {
+    if (u && vm.savedId === u.id) {
+      vm.savedId = null;
+    }
+  };
 
   vm.onQueryChange = function () {
     if (searchTimer) $timeout.cancel(searchTimer);
@@ -67,7 +96,7 @@ function PawCareAdminUsersCtrl($scope, $http, $timeout) {
     vm.load(true);
   };
 
-  vm.load = function (keepMessage) {
+  vm.load = function (keepMessage, silentRefresh) {
     var reqId = ++latestRequestId;
     var q = (vm.query || '').trim();
     var roleParam = (vm.roleFilter || '').trim();
@@ -77,7 +106,7 @@ function PawCareAdminUsersCtrl($scope, $http, $timeout) {
     var size = Number(vm.pageSize) || 15;
 
     vm.hasActiveFilter = Boolean(q || roleParam || activeParam !== '');
-    vm.loading = true;
+    if (!silentRefresh) vm.loading = true;
 
     var params = { p: vm.page, c: size };
     if (q) params.q = q;
@@ -88,7 +117,11 @@ function PawCareAdminUsersCtrl($scope, $http, $timeout) {
       if (reqId !== latestRequestId) return;
       var payload = (r && r.data) || {};
       var items = Array.isArray(payload.data) ? payload.data : [];
-      items.forEach(function (u) { u.is_active = (Number(u.is_active) === 1 || u.is_active === true) ? 1 : 0; });
+      items.forEach(function (u) {
+        u.is_active = (Number(u.is_active) === 1 || u.is_active === true) ? 1 : 0;
+        u._origActive = u.is_active;
+        u._origRole = u.role_code;
+      });
 
       vm.error = false;
       if (!keepMessage) vm.message = '';
@@ -132,6 +165,11 @@ function PawCareAdminUsersCtrl($scope, $http, $timeout) {
   };
 
   vm.save = function (u) {
+    if (!u || vm.savingId === u.id) return;
+    var nextActive = (Number(u.is_active) === 1 || u.is_active === true) ? 1 : 0;
+    vm.savingId = u.id;
+    vm.savedId = null;
+
     $http.put('/bonita/API/extension/users', {
       id: u.id,
       full_name: u.full_name,
@@ -139,16 +177,30 @@ function PawCareAdminUsersCtrl($scope, $http, $timeout) {
       email: u.email,
       address: u.address,
       role_code: u.role_code,
-      is_active: u.is_active
+      is_active: nextActive
     }).then(function () {
       vm.error = false;
-      vm.message = 'Đã cập nhật người dùng #' + u.id + ' (' + u.full_name + ').';
-      vm.load(true);
-    }, err);
+      u.is_active = nextActive;
+      u._origActive = nextActive;
+      u._origRole = u.role_code;
+      var statusText = nextActive === 1 ? 'Đang hoạt động' : 'Đã vô hiệu hóa (Đã khóa)';
+      vm.message = 'Đã lưu người dùng #' + u.id + ' (' + (u.full_name || u.email || '') + ') · Vai trò: ' + u.role_code + ' · Trạng thái: ' + statusText + '.';
+      showToast(vm.message, false);
+      vm.savedId = u.id;
+      if (savedTimer) $timeout.cancel(savedTimer);
+      savedTimer = $timeout(function () {
+        if (vm.savedId === u.id) vm.savedId = null;
+      }, 3500);
+      vm.load(true, true);
+    }, err).finally(function () {
+      vm.savingId = null;
+    });
   };
 
   $scope.$on('$destroy', function () {
     if (searchTimer) $timeout.cancel(searchTimer);
+    if (toastTimer) $timeout.cancel(toastTimer);
+    if (savedTimer) $timeout.cancel(savedTimer);
   });
 
   if (U.bindShellRefresh) {

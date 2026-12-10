@@ -192,14 +192,50 @@ class PawcareService {
 
             case 'PUT':
                 requireAdmin()
-                return update('user_profiles', [
-                        'full_name', 'phone', 'email', 'address',
-                        'role_code', 'is_active'
-                ], requestBody())
+                return updateUserAdmin(currentProfile(false), requestBody())
 
             default:
                 throw new ApiException(405, "Method ${method} is not allowed for users")
         }
+    }
+
+    private Map updateUserAdmin(Map adminProfile, Map body) {
+        Long id = asLong(body.id, 'id')
+        Map patch = new LinkedHashMap(body)
+        if (patch.containsKey('is_active')) {
+            int nextActive = truthy(patch.is_active) ? 1 : 0
+            if (nextActive == 0 && (adminProfile?.id != null) && (adminProfile.id as Long) == id) {
+                throw new ApiException(400, 'Không thể tự vô hiệu hóa tài khoản Admin đang đăng nhập.')
+            }
+            patch.is_active = nextActive
+        }
+        if (patch.containsKey('role_code') && patch.role_code != null) {
+            String nextRole = patch.role_code.toString().trim().toUpperCase()
+            if (!(nextRole in ['ADMIN', 'PROVIDER', 'CUSTOMER'])) {
+                throw new ApiException(400, 'role_code must be ADMIN, PROVIDER, or CUSTOMER')
+            }
+            patch.role_code = nextRole
+        }
+
+        Map updated = update('user_profiles', [
+                'full_name', 'phone', 'email', 'address',
+                'role_code', 'is_active'
+        ], patch)
+
+        if (patch.containsKey('is_active') && (patch.is_active as Integer) == 0) {
+            try {
+                sql.executeUpdate(
+                        'UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE profile_id = ? AND revoked_at IS NULL',
+                        [id]
+                )
+            } catch (Exception ignored) {}
+        }
+
+        if (adminProfile?.id != null) {
+            recordConversationAudit(adminProfile.id as Long, 'ADMIN_USER_UPDATED', 'USER_PROFILE', id,
+                    "role=${patch.role_code ?: ''};isActive=${patch.is_active}")
+        }
+        return updated
     }
 
     private Map listUsersAdmin() {
@@ -636,8 +672,10 @@ class PawcareService {
 
             case 'providers':
                 requireRole(profile, ['PROVIDER', 'ADMIN'])
-                // Approval fields are canonical backend state. Only the
-                // authenticated ProviderApproval workflow callback may change them.
+                if (isAdmin(profile) && body.containsKey('status')) {
+                    return decideProviderAdmin(profile, id, body)
+                }
+                // Non-admin profile edits cannot directly mutate canonical approval fields.
                 body.remove('status')
                 body.remove('is_active')
                 body.remove('approval_decided_at')
@@ -686,6 +724,126 @@ class PawcareService {
         return update(definition.table, definition.fields, body)
     }
 
+    private Map decideProviderAdmin(Map adminProfile, Long id, Map body) {
+        String decision = requiredText(body.status, 'status').toUpperCase()
+        if (!(decision in ['APPROVED', 'REJECTED'])) {
+            throw new ApiException(400, 'Provider decision status must be APPROVED or REJECTED')
+        }
+        String rawNote = (body.rejection_reason != null ? body.rejection_reason : body.approval_review_note)?.toString()?.trim()
+        String note = rawNote ? rawNote : null
+
+        Map outcome = null
+        Long bonitaCaseId = null
+        sql.withTransaction {
+            Map provider = sql.firstRow('SELECT * FROM providers WHERE id = ? FOR UPDATE', [id])
+            if (provider == null) {
+                throw new ApiException(404, 'Provider not found')
+            }
+            bonitaCaseId = provider.bonita_case_id != null ? (provider.bonita_case_id as Long) : null
+            String current = (provider.status ?: '').toString().toUpperCase()
+            if (current == decision) {
+                outcome = [
+                        success   : true,
+                        id        : id,
+                        status    : decision,
+                        idempotent: true,
+                        data      : new LinkedHashMap(provider)
+                ]
+                return
+            }
+
+            if (decision == 'APPROVED') {
+                sql.executeUpdate('''
+                    UPDATE providers
+                    SET status = 'APPROVED',
+                        is_active = 1,
+                        rejection_reason = NULL,
+                        approval_review_note = COALESCE(?, approval_review_note),
+                        approval_decided_at = CURRENT_TIMESTAMP,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                ''', [note, id])
+            } else {
+                String rejectionReason = note ?: 'Hồ sơ đăng ký Provider chưa đạt yêu cầu phê duyệt'
+                sql.executeUpdate('''
+                    UPDATE providers
+                    SET status = 'REJECTED',
+                        is_active = 0,
+                        rejection_reason = ?,
+                        approval_review_note = ?,
+                        approval_decided_at = CURRENT_TIMESTAMP,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                ''', [rejectionReason, note ?: rejectionReason, id])
+            }
+
+            Long ownerProfileId = provider.owner_profile_id != null ? (provider.owner_profile_id as Long) : null
+            if (ownerProfileId != null) {
+                boolean approved = (decision == 'APPROVED')
+                String title = approved ? 'Hồ sơ Provider đã được duyệt' : 'Hồ sơ Provider chưa được duyệt'
+                String content = approved
+                        ? 'Tài khoản Provider của bạn đã sẵn sàng hoạt động.'
+                        : 'Vui lòng xem ghi chú của quản trị viên và cập nhật hồ sơ.'
+                String dedupeKey = "provider-approval-${id}-${decision}".toString()
+                try {
+                    sql.executeInsert('''
+                        INSERT IGNORE INTO notifications
+                            (recipient_profile_id, title, content, notification_type, reference_type, reference_id, dedupe_key)
+                        VALUES (?, ?, ?, 'PROVIDER_APPROVAL', 'PROVIDER', ?, ?)
+                    ''', [ownerProfileId, title, content, id, dedupeKey])
+                } catch (Exception ignored) {
+                    notifyProfile(ownerProfileId, title, content, 'PROVIDER_APPROVAL', 'PROVIDER', id)
+                }
+            }
+
+            try {
+                Map auditPayload = [decision: decision]
+                if (bonitaCaseId != null) auditPayload.bonitaCaseId = bonitaCaseId
+                if (note) auditPayload.reviewNote = note
+                sql.executeInsert('''
+                    INSERT INTO audit_logs (actor_profile_id, action_type, entity_type, entity_id, details_json)
+                    VALUES (?, ?, 'PROVIDER', ?, CAST(? AS JSON))
+                ''', [adminProfile?.id, decision == 'APPROVED' ? 'PROVIDER_APPROVED_BY_ADMIN' : 'PROVIDER_REJECTED_BY_ADMIN',
+                      id, JsonOutput.toJson(auditPayload)])
+            } catch (Exception ignored) {}
+
+            Map refreshed = sql.firstRow('SELECT * FROM providers WHERE id = ?', [id])
+            outcome = [
+                    success   : true,
+                    id        : id,
+                    status    : decision,
+                    idempotent: false,
+                    data      : refreshed != null ? new LinkedHashMap(refreshed) : [id: id, status: decision]
+            ]
+        }
+
+        // Advance any active Bonita ProviderApproval human task ('Xét duyệt') if present on this case.
+        if (bonitaCaseId != null && context?.apiClient?.processAPI != null) {
+            try {
+                def processAPI = context.apiClient.processAPI
+                def tasks = processAPI.getHumanTaskInstances(bonitaCaseId, 'Xét duyệt', 0, 10) ?: []
+                Long actorUserId = currentBonitaUserId()
+                for (def task : tasks) {
+                    String st = (task?.state ?: '').toString().toLowerCase()
+                    if (st == 'ready' || st == 'initializing' || st == 'executing') {
+                        if (actorUserId != null && actorUserId > 0) {
+                            processAPI.assignUserTask(task.id as long, actorUserId as long)
+                        }
+                        Map<String, Serializable> contractInputs = new LinkedHashMap<>()
+                        contractInputs.put('decision', decision as Serializable)
+                        contractInputs.put('reviewNote', (note ?: '') as Serializable)
+                        processAPI.executeUserTask(task.id as long, contractInputs)
+                        break
+                    }
+                }
+            } catch (Exception ignored) {
+                // Canonical DB state is already committed; missing/closed Bonita case must not fail approval.
+            }
+        }
+
+        return outcome
+    }
+
     private Map deleteResource(String resource, Map definition) {
         Map profile = requireProfile(currentProfile(false))
         Long id = asLong(query('id'), 'id')
@@ -729,7 +887,7 @@ class PawcareService {
         }
 
         int affected = sql.executeUpdate(
-                "DELETE FROM ${definition.table} WHERE id = ?",
+                "DELETE FROM ${definition.table} WHERE id = ?".toString(),
                 [id]
         )
 
@@ -1109,7 +1267,7 @@ class PawcareService {
         if (isAdmin(profile) && body.containsKey('is_visible')) { set += set ? ', is_visible = ?' : 'is_visible = ?'; values << body.is_visible }
         if (!set) throw new ApiException(400, 'No valid fields to update')
         values << id
-        sql.executeUpdate("UPDATE reviews SET ${set}, updated_at = CURRENT_TIMESTAMP WHERE id = ?", values)
+        sql.executeUpdate("UPDATE reviews SET ${set}, updated_at = CURRENT_TIMESTAMP WHERE id = ?".toString(), values)
         return [success: true, id: id, data: sql.firstRow('SELECT * FROM reviews WHERE id = ?', [id])]
     }
 
@@ -2046,9 +2204,20 @@ class PawcareService {
                    s.explanation_summary,s.feature_snapshot,s.scored_at,s.review_status,s.reviewer_profile_id,s.reviewed_at,s.reviewer_note,
                    CASE WHEN s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.booking_id IS NOT NULL THEN 'BOOKING_ESCROW_PAYMENT'
                         WHEN s.aggregate_type='PAYMENT_DEPOSIT' THEN 'WALLET_TOP_UP' ELSE NULL END AS payment_context,
+                   deposit.booking_id AS booking_id,
+                   deposit.payment_code AS payment_code,
+                   deposit.amount AS deposit_amount,
+                   DATE_FORMAT(bk.booking_start, '%d/%m/%Y %H:%i') AS booking_start,
+                   bk.status AS booking_status,
+                   pr.id AS provider_id,
+                   pr.name AS provider_name,
                    reviewer.full_name AS reviewer_name
-            FROM ai_risk_scores s LEFT JOIN user_profiles reviewer ON reviewer.id=s.reviewer_profile_id
-            LEFT JOIN payment_deposits deposit ON s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.id=s.aggregate_id WHERE s.id=?''', [id])
+            FROM ai_risk_scores s
+            LEFT JOIN user_profiles reviewer ON reviewer.id=s.reviewer_profile_id
+            LEFT JOIN payment_deposits deposit ON s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.id=s.aggregate_id
+            LEFT JOIN bookings bk ON bk.id=deposit.booking_id
+            LEFT JOIN providers pr ON pr.id=bk.provider_id
+            WHERE s.id=?''', [id])
         if (score == null) throw new ApiException(404, 'AI risk score not found')
         return new LinkedHashMap(score)
     }
@@ -2059,15 +2228,53 @@ class PawcareService {
         if (riskLevel) { String level = riskLevel.toUpperCase(); if (!(level in ['LOW','MEDIUM','HIGH'])) throw new ApiException(400, 'Invalid riskLevel'); where << 's.risk_level=?'; args << level }
         if (reviewStatus) { String status = reviewStatus.toUpperCase(); if (!(status in ['OPEN','REVIEWED','DISMISSED'])) throw new ApiException(400, 'Invalid reviewStatus'); where << 's.review_status=?'; args << status }
         if (type) { where << 's.aggregate_type=?'; args << type.toUpperCase() }
+        String rawQuery = query('q')?.trim()
+        if (rawQuery) {
+            String lowered = rawQuery.toLowerCase()
+            String stripped = lowered.replaceAll(/^(pay-#|paw|#)/, '').trim()
+            String likePattern = "%${lowered}%".toString()
+            if (stripped.isLong()) {
+                Long numId = stripped.toLong()
+                where << '''(s.id = ? OR s.aggregate_id = ? OR deposit.booking_id = ?
+                    OR LOWER(COALESCE(deposit.payment_code, '')) LIKE ?
+                    OR LOWER(COALESCE(pr.name, '')) LIKE ?)'''
+                args.addAll([numId, numId, numId, likePattern, likePattern])
+            } else {
+                where << '''(CAST(s.id AS CHAR) LIKE ?
+                    OR CAST(s.aggregate_id AS CHAR) LIKE ?
+                    OR CAST(COALESCE(deposit.booking_id, '') AS CHAR) LIKE ?
+                    OR LOWER(COALESCE(deposit.payment_code, '')) LIKE ?
+                    OR LOWER(COALESCE(pr.name, '')) LIKE ?
+                    OR LOWER(COALESCE(s.explanation_summary, '')) LIKE ?)'''
+                args.addAll([likePattern, likePattern, likePattern, likePattern, likePattern, likePattern])
+            }
+        }
         String clause = where.join(' AND ')
-        Long total = sql.firstRow("SELECT COUNT(*) AS total FROM ai_risk_scores s WHERE ${clause}", args).total as Long
+        String countSql = rawQuery
+                ? """SELECT COUNT(*) AS total FROM ai_risk_scores s
+                     LEFT JOIN payment_deposits deposit ON s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.id=s.aggregate_id
+                     LEFT JOIN bookings bk ON bk.id=deposit.booking_id
+                     LEFT JOIN providers pr ON pr.id=bk.provider_id
+                     WHERE ${clause}""".toString()
+                : "SELECT COUNT(*) AS total FROM ai_risk_scores s WHERE ${clause}".toString()
+        Long total = (sql.firstRow(countSql, args)?.total ?: 0L) as Long
         List rows = sql.rows('''SELECT s.id,s.aggregate_type,s.aggregate_id,s.model_name,s.model_version,s.risk_score,s.risk_level,s.confidence,
                    s.explanation_summary,s.scored_at,s.review_status,s.reviewer_profile_id,s.reviewed_at,s.reviewer_note,
                    CASE WHEN s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.booking_id IS NOT NULL THEN 'BOOKING_ESCROW_PAYMENT'
                         WHEN s.aggregate_type='PAYMENT_DEPOSIT' THEN 'WALLET_TOP_UP' ELSE NULL END AS payment_context,
+                   deposit.booking_id AS booking_id,
+                   deposit.payment_code AS payment_code,
+                   deposit.amount AS deposit_amount,
+                   DATE_FORMAT(bk.booking_start, '%d/%m/%Y %H:%i') AS booking_start,
+                   bk.status AS booking_status,
+                   pr.id AS provider_id,
+                   pr.name AS provider_name,
                    reviewer.full_name AS reviewer_name
-            FROM ai_risk_scores s LEFT JOIN user_profiles reviewer ON reviewer.id=s.reviewer_profile_id
+            FROM ai_risk_scores s
+            LEFT JOIN user_profiles reviewer ON reviewer.id=s.reviewer_profile_id
             LEFT JOIN payment_deposits deposit ON s.aggregate_type='PAYMENT_DEPOSIT' AND deposit.id=s.aggregate_id
+            LEFT JOIN bookings bk ON bk.id=deposit.booking_id
+            LEFT JOIN providers pr ON pr.id=bk.provider_id
             WHERE ''' + clause + ' ORDER BY s.scored_at DESC,s.id DESC LIMIT ? OFFSET ?', args + [safeSize, safePage * safeSize])
         Map summary = sql.firstRow('''SELECT COUNT(*) AS total,
                  COALESCE(SUM(review_status='OPEN'),0) AS open_count,
@@ -2120,13 +2327,15 @@ class PawcareService {
         if (!(status in ['OPEN','REVIEWED','DISMISSED','APPROVED'])) throw new ApiException(400, 'Invalid review status')
         String note = body.reviewerNote == null ? null : body.reviewerNote.toString().trim()
         if (note != null && note.length() > 1000) throw new ApiException(400, 'reviewerNote must not exceed 1000 characters')
-        return sql.withTransaction {
+        Map outcome = null
+        sql.withTransaction {
             Map recommendation = sql.firstRow('SELECT id,status FROM ai_operational_recommendations WHERE id=? FOR UPDATE', [id])
             if (recommendation == null) throw new ApiException(404, 'AI recommendation not found')
             sql.executeUpdate('UPDATE ai_operational_recommendations SET status=?,reviewer_profile_id=?,reviewed_at=CURRENT_TIMESTAMP,reviewer_note=? WHERE id=?', [status,profile.id,note,id])
             recordConversationAudit(profile.id as Long, 'AI_OPERATIONAL_RECOMMENDATION_REVIEW', 'AI_OPERATIONAL_RECOMMENDATION', id, "oldStatus=${recommendation.status};newStatus=${status}")
-            return [id:id,status:status,reviewer_note:note]
+            outcome = [id:id,status:status,reviewer_note:note]
         }
+        return outcome
     }
 
     private Map listConversationReports(String status, int page, int size) {
@@ -2162,7 +2371,8 @@ class PawcareService {
         String status = normalizeConversationReportStatus(requiredText(body.status, 'status'))
         String reviewerNote = body.reviewerNote == null ? null : body.reviewerNote.toString().trim()
         if (reviewerNote != null && reviewerNote.length() > 1000) throw new ApiException(400, 'reviewerNote must not exceed 1000 characters')
-        return sql.withTransaction {
+        Map outcome = null
+        sql.withTransaction {
             Map report = sql.firstRow('SELECT id,conversation_id,status,reviewer_note FROM conversation_reports WHERE id = ? FOR UPDATE', [reportId])
             if (report == null) throw new ApiException(404, 'Conversation report not found')
             String oldStatus = report.status as String
@@ -2176,9 +2386,10 @@ class PawcareService {
             }
             recordConversationAudit(profile.id as Long, 'CONVERSATION_REPORT_MODERATED', 'CONVERSATION_REPORT', reportId,
                     "conversationId=${report.conversation_id};oldStatus=${oldStatus};newStatus=${status}")
-            return [success: true, report_id: reportId, conversation_id: report.conversation_id, status: status,
-                    reviewer_note: reviewerNote]
+            outcome = [success: true, report_id: reportId, conversation_id: report.conversation_id, status: status,
+                       reviewer_note: reviewerNote]
         }
+        return outcome
     }
 
     private String normalizeConversationReportStatus(String status) {
@@ -2697,7 +2908,8 @@ class PawcareService {
             throw new ApiException(400, 'action must be REFUND_TO_CUSTOMER or RELEASE_TO_PROVIDER')
         }
         String note = body.admin_note?.toString()?.trim() ?: 'Force refund approved by admin'
-        return sql.withTransaction {
+        Map outcome = null
+        sql.withTransaction {
             Map complaint = sql.firstRow('SELECT * FROM complaints WHERE id = ? FOR UPDATE', [complaintId])
             if (complaint == null) throw new ApiException(404, 'Complaint not found')
             Map booking = sql.firstRow("SELECT * FROM bookings WHERE id = ? FOR UPDATE", [complaint.booking_id])
@@ -2740,8 +2952,9 @@ class PawcareService {
             String finalStatus = action == 'REFUND_TO_CUSTOMER' ? 'CANCELLED' : 'COMPLETED'
             addBookingHistory(booking.id as Long, 'DISPUTED', finalStatus, profile.id as Long, note)
             notifyProfile(complaint.customer_profile_id as Long, 'Tranh chấp đã xử lý', action == 'REFUND_TO_CUSTOMER' ? "Escrow Booking #${booking.id} đã hoàn về ví." : "Escrow Booking #${booking.id} đã giải ngân cho Provider.", 'COMPLAINT', 'COMPLAINT', complaintId)
-            [success: true, complaint_id: complaintId, booking_id: booking.id, status: finalStatus, action: action, amount: amount]
+            outcome = [success: true, complaint_id: complaintId, booking_id: booking.id, status: finalStatus, action: action, amount: amount]
         }
+        return outcome
     }
 
     private String dateRange(String column, String from, String to, List args) {
@@ -2888,19 +3101,25 @@ class PawcareService {
 
         String columns = fields.join(', ')
         String placeholders = fields.collect { '?' }.join(', ')
-        List values = fields.collect { body[it] }
+        List values = new ArrayList(fields.collect { body[it] })
+        String insertSql = "INSERT INTO ${table} (${columns}) VALUES (${placeholders})".toString()
 
-        List keys = sql.executeInsert(
-                "INSERT INTO ${table} (${columns}) VALUES (${placeholders})",
-                values
-        )
+        List keys
+        try {
+            keys = sql.executeInsert(insertSql, values)
+        } catch (java.sql.SQLIntegrityConstraintViolationException dupEx) {
+            throw new ApiException(409, table == 'service_categories'
+                    ? 'Tên danh mục đã tồn tại trong hệ thống.'
+                    : (dupEx.message ?: 'Dữ liệu bị trùng lặp hoặc vi phạm ràng buộc'))
+        }
 
         Long id = keys[0][0] as Long
+        Map created = sql.firstRow("SELECT * FROM ${table} WHERE id = ?".toString(), [id])
 
         return [
                 success: true,
                 id     : id,
-                data   : sql.firstRow("SELECT * FROM ${table} WHERE id = ?", [id])
+                data   : created != null ? new LinkedHashMap(created) : [id: id]
         ]
     }
 
@@ -2913,22 +3132,26 @@ class PawcareService {
         }
 
         String assignments = fields.collect { "${it} = ?" }.join(', ')
-        List values = fields.collect { body[it] }
+        List values = new ArrayList(fields.collect { body[it] })
         values << id
+        String updateSql = "UPDATE ${table} SET ${assignments}, updated_at = CURRENT_TIMESTAMP WHERE id = ?".toString()
 
-        int affected = sql.executeUpdate(
-                "UPDATE ${table} SET ${assignments}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                values
-        )
+        int affected
+        try {
+            affected = sql.executeUpdate(updateSql, values)
+        } catch (java.sql.SQLIntegrityConstraintViolationException dupEx) {
+            throw new ApiException(409, dupEx.message ?: 'Dữ liệu bị trùng lặp hoặc vi phạm ràng buộc')
+        }
 
         if (affected == 0) {
             throw new ApiException(404, 'Record not found')
         }
 
+        Map updated = sql.firstRow("SELECT * FROM ${table} WHERE id = ?".toString(), [id])
         return [
                 success: true,
                 id     : id,
-                data   : sql.firstRow("SELECT * FROM ${table} WHERE id = ?", [id])
+                data   : updated != null ? new LinkedHashMap(updated) : [id: id]
         ]
     }
 
