@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController @RequestMapping("/api/v1/internal/ai")
 public class AiInternalController {
  private final JdbcTemplate db; private final ObjectMapper json; private final NotificationService notifications; private final boolean enabled; private final String token; private final AiRiskPolicy policy;
+ @org.springframework.beans.factory.annotation.Autowired
  public AiInternalController(JdbcTemplate db,ObjectMapper json,NotificationService notifications,@Value("${pawcare.ai.enabled:false}") boolean enabled,@Value("${pawcare.ai.worker-token:}") String token,AiRiskPolicy policy){this.db=db;this.json=json;this.notifications=notifications;this.enabled=enabled;this.token=token;this.policy=policy;}
  public AiInternalController(JdbcTemplate db,ObjectMapper json,NotificationService notifications,boolean enabled,String token){this(db,json,notifications,enabled,token,new AiRiskPolicy(3,6,5));}
  @GetMapping("/scoring-events") @Transactional

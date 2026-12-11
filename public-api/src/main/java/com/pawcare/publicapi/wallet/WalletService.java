@@ -142,6 +142,8 @@ public class WalletService {
 
         Map<String, Object> deposit = one("SELECT * FROM payment_deposits WHERE payment_code=? FOR UPDATE", paymentCode);
         if (deposit == null) throw new ApiException(404, "Payment code not found");
+        if (deposit.get("bank_tran_id") != null && !bankTransactionId.equals(String.valueOf(deposit.get("bank_tran_id"))))
+            throw new ApiException(409, "A different bank transfer already used this payment code; manual reconciliation required", "PAYMENT_RECONCILIATION_REQUIRED", Map.of());
         if ("ESCROW_HELD".equals(deposit.get("status")) || "PAID".equals(deposit.get("status"))) {
             return Map.of("success", true, "idempotent", true, "depositId", deposit.get("id"), "status", deposit.get("status"));
         }
@@ -162,9 +164,31 @@ public class WalletService {
         }
         long bookingId = ((Number) deposit.get("booking_id")).longValue();
         Map<String, Object> booking = one("SELECT * FROM bookings WHERE id=? FOR UPDATE", bookingId);
-        if (booking == null || !"PENDING_PAYMENT".equals(booking.get("status"))) {
+        if (booking == null) {
             throw new ApiException(409, "Booking is no longer waiting for this payment");
         }
+        // Evaluate the deadline after the row lock is acquired. CURRENT_TIMESTAMP
+        // is fixed at statement start, which may precede a long lock wait.
+        Integer expired=db.queryForObject("SELECT (payment_hold_expires_at IS NOT NULL AND payment_hold_expires_at<=CURRENT_TIMESTAMP) FROM bookings WHERE id=?",Integer.class,bookingId);
+        boolean timedOut=expired!=null && expired!=0;
+        String bookingStatus=String.valueOf(booking.get("status"));
+        if ("PENDING_PAYMENT".equals(bookingStatus) && timedOut) {
+            db.update("UPDATE bookings SET status='EXPIRED',cancel_reason='Payment hold expired' WHERE id=? AND status='PENDING_PAYMENT'",bookingId);
+            db.update("INSERT INTO booking_status_history(booking_id,previous_status,new_status,note) VALUES(?,'PENDING_PAYMENT','EXPIRED','Payment hold expired')",bookingId);
+            bookingStatus="EXPIRED";
+        }
+        if ("EXPIRED".equals(bookingStatus) || "CANCELLED".equals(bookingStatus)) {
+            Map<String,Object> wallet=lockWallet(USER,userId);
+            BigDecimal before=money((BigDecimal)wallet.get("available_balance"));
+            BigDecimal after=before.add(expected);
+            db.update("UPDATE wallets SET available_balance=? WHERE id=?",after,wallet.get("id"));
+            transaction(wallet,bookingId,"DEPOSIT",expected,before,after,"Late VietQR payment credited to wallet for booking #"+bookingId);
+            db.update("UPDATE payment_deposits SET bank_tran_id=?,status='PAID' WHERE id=?",bankTransactionId,deposit.get("id"));
+            db.update("INSERT INTO notifications(recipient_profile_id,title,content,notification_type,reference_type,reference_id) VALUES(?,?,?,?,?,?)",userId,"Tiền đã được cộng vào ví","Booking #"+bookingId+" đã hết hạn hoặc bị hủy. Khoản chuyển được cộng vào ví PawCare.","BOOKING_STATUS","BOOKING",bookingId);
+            if(aiOutbox!=null) aiOutbox.enqueue("PAYMENT_DEPOSIT",((Number)deposit.get("id")).longValue(),"PAYMENT_DEPOSIT_PAID",Map.of("hasBooking",true));
+            return Map.of("success",true,"idempotent",false,"depositId",deposit.get("id"),"bookingId",bookingId,"status","PAID","creditedToWallet",true);
+        }
+        if (!"PENDING_PAYMENT".equals(bookingStatus)) throw new ApiException(409,"Booking is no longer waiting for this payment");
         Map<String, Object> wallet = lockWallet(USER, userId);
         BigDecimal beforeDeposit = money((BigDecimal) wallet.get("available_balance"));
         BigDecimal credited = beforeDeposit.add(expected);

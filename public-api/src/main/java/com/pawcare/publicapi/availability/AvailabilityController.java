@@ -9,6 +9,7 @@ import java.time.format.DateTimeParseException;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.transaction.annotation.Transactional;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -21,13 +22,23 @@ public class AvailabilityController {
      * bookingStart format: 2026-10-13T14:30:00.
      */
     @GetMapping("/availability/providers/{providerId}")
+    @Transactional
     public Map<String,Object> providerAvailability(@PathVariable long providerId,
                                                     @RequestParam long serviceId,
                                                     @RequestParam String bookingStart) {
         Map<String,Object> service = service(providerId, serviceId);
         LocalDateTime start = parseTime(bookingStart);
         LocalDateTime end = start.plusMinutes(((Number) service.get("duration_minutes")).longValue());
-        List<Map<String,Object>> available = availableStaff(providerId, start, end);
+        WeeklyAvailabilityService weekly=new WeeklyAvailabilityService(db);
+        Map<String,Object> provider=weekly.provider(providerId,true);
+        List<Map<String,Object>> available=new ArrayList<>();
+        if ("SHOP".equals(provider.get("provider_type"))) {
+            for (Map<String,Object> member:db.queryForList("SELECT id,full_name,skills FROM staff WHERE provider_id=? AND is_active=1",providerId)) {
+                try { weekly.validate(providerId,((Number)member.get("id")).longValue(),start,((Number)service.get("duration_minutes")).intValue(),null); available.add(member); } catch(ApiException ignored) { }
+            }
+        } else {
+            try { weekly.validate(providerId,null,start,((Number)service.get("duration_minutes")).intValue(),null); available.add(Map.of("individual",true)); } catch(ApiException ignored) { }
+        }
         return Map.of(
                 "providerId", providerId,
                 "serviceId", serviceId,
@@ -43,6 +54,7 @@ public class AvailabilityController {
      * services/providers suitable for the pet and requested time.
      */
     @GetMapping("/recommendations")
+    @Transactional
     public Map<String,Object> recommendations(@CurrentUser CurrentPrincipal principal,
                                               @RequestParam long petId,
                                               @RequestParam(required = false) Long categoryId,
@@ -72,7 +84,17 @@ public class AvailabilityController {
             LocalDateTime end = null;
             if (start != null) {
                 end = start.plusMinutes(((Number) row.get("duration_minutes")).longValue());
-                staff = availableStaff(providerId, start, end);
+                WeeklyAvailabilityService weekly=new WeeklyAvailabilityService(db);
+                Map<String,Object> provider=weekly.provider(providerId,true);
+                if ("SHOP".equals(provider.get("provider_type"))) {
+                    List<Map<String,Object>> matched=new ArrayList<>();
+                    for (Map<String,Object> member:db.queryForList("SELECT id,full_name,skills FROM staff WHERE provider_id=? AND is_active=1",providerId)) {
+                        try { weekly.validate(providerId,((Number)member.get("id")).longValue(),start,((Number)row.get("duration_minutes")).intValue(),null); matched.add(member); } catch(ApiException ignored) { }
+                    }
+                    staff=matched;
+                } else {
+                    try { weekly.validate(providerId,null,start,((Number)row.get("duration_minutes")).intValue(),null); staff=List.of(Map.of("individual",true)); } catch(ApiException ignored) { staff=List.of(); }
+                }
             }
             int score = score(row, staff.size(), start != null);
             Map<String,Object> candidate = new LinkedHashMap<>(row);
@@ -102,7 +124,7 @@ public class AvailabilityController {
 
     private List<Map<String,Object>> availableStaff(long providerId, LocalDateTime start, LocalDateTime end) {
         return db.queryForList("""
-                SELECT DISTINCT st.id,st.full_name,st.phone,st.email,st.skills
+                SELECT DISTINCT st.id,st.full_name,st.skills
                 FROM staff st
                 JOIN staff_schedules ss ON ss.staff_id=st.id
                 WHERE st.provider_id=? AND st.is_active=1

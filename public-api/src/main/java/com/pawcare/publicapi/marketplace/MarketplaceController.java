@@ -15,6 +15,7 @@ import com.pawcare.publicapi.location.ProviderDistanceService;
 import com.pawcare.publicapi.media.ProviderCoverService;
 import com.pawcare.publicapi.provider.ProviderAccessGuard;
 import com.pawcare.publicapi.web.ApiException;
+import com.pawcare.publicapi.availability.WeeklyAvailabilityService;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
@@ -170,7 +171,7 @@ public class MarketplaceController {
 
     private List<Map<String,Object>> queryApprovedProviders(String approvedStatus) {
         List<Map<String,Object>> queried = db.queryForList("""
-                SELECT p.id, p.name, p.provider_type, p.phone, p.email, p.address,
+                SELECT p.id, p.name, p.provider_type, p.accepting_bookings, p.phone, p.email, p.address,
                        p.address_line1, p.ward, p.district, p.province,
                        p.service_area, p.description, p.cover_image_url,
                        COALESCE(review_metrics.average_rating, 0) AS average_rating,
@@ -362,37 +363,43 @@ public class MarketplaceController {
         own("SELECT id FROM services WHERE id=? AND provider_id=?",id,providerId(p));db.update("UPDATE services SET is_active=0 WHERE id=?",id);return Map.of("success",true,"id",id);
     }
     @GetMapping("/provider/staff")
-    public List<Map<String,Object>> staff(@CurrentUser CurrentPrincipal p) { return db.queryForList("SELECT * FROM staff WHERE provider_id=? ORDER BY id DESC",providerId(p)); }
+    public List<Map<String,Object>> staff(@CurrentUser CurrentPrincipal p) { return db.queryForList("SELECT * FROM staff WHERE provider_id=? ORDER BY id DESC",shopProviderId(p)); }
     @PostMapping("/provider/staff")
+    @Transactional
     public Map<String,Object> createStaff(@CurrentUser CurrentPrincipal p,@RequestBody Map<String,Object>b) {
-        required(b,"fullName"); db.update("INSERT INTO staff(provider_id,full_name,phone,email,skills,is_active) VALUES(?,?,?,?,?,1)",providerId(p),required(b,"fullName"),text(b,"phone"),text(b,"email"),text(b,"skills"));return Map.of("success",true,"id",lastId());
+        required(b,"fullName"); db.update("INSERT INTO staff(provider_id,full_name,phone,email,skills,is_active) VALUES(?,?,?,?,?,1)",lockedShopProviderId(p),required(b,"fullName"),text(b,"phone"),text(b,"email"),text(b,"skills"));return Map.of("success",true,"id",lastId());
     }
     @PutMapping("/provider/staff/{id}")
+    @Transactional
     public Map<String,Object> updateStaff(@CurrentUser CurrentPrincipal p,@PathVariable long id,@RequestBody Map<String,Object>b) {
-        own("SELECT id FROM staff WHERE id=? AND provider_id=?",id,providerId(p));db.update("UPDATE staff SET full_name=COALESCE(?,full_name),phone=COALESCE(?,phone),email=COALESCE(?,email),skills=COALESCE(?,skills),is_active=COALESCE(?,is_active) WHERE id=?",text(b,"fullName"),text(b,"phone"),text(b,"email"),text(b,"skills"),bool(b,"isActive"),id);return Map.of("success",true,"id",id);
+        own("SELECT id FROM staff WHERE id=? AND provider_id=?",id,lockedShopProviderId(p));db.update("UPDATE staff SET full_name=COALESCE(?,full_name),phone=COALESCE(?,phone),email=COALESCE(?,email),skills=COALESCE(?,skills),is_active=COALESCE(?,is_active) WHERE id=?",text(b,"fullName"),text(b,"phone"),text(b,"email"),text(b,"skills"),bool(b,"isActive"),id);return Map.of("success",true,"id",id);
     }
     @DeleteMapping("/provider/staff/{id}")
+    @Transactional
     public Map<String,Object> deactivateStaff(@CurrentUser CurrentPrincipal p,@PathVariable long id) {
-        own("SELECT id FROM staff WHERE id=? AND provider_id=?",id,providerId(p));db.update("UPDATE staff SET is_active=0 WHERE id=?",id);return Map.of("success",true,"id",id);
+        own("SELECT id FROM staff WHERE id=? AND provider_id=?",id,lockedShopProviderId(p));db.update("UPDATE staff SET is_active=0 WHERE id=?",id);return Map.of("success",true,"id",id);
     }
     @GetMapping("/provider/schedules")
     public List<Map<String,Object>> schedules(@CurrentUser CurrentPrincipal p) {
-        return db.queryForList("SELECT ss.* FROM staff_schedules ss JOIN staff s ON s.id=ss.staff_id WHERE s.provider_id=? ORDER BY ss.start_at",providerId(p));
+        return db.queryForList("SELECT ss.* FROM staff_schedules ss JOIN staff s ON s.id=ss.staff_id WHERE s.provider_id=? ORDER BY ss.start_at",shopProviderId(p));
     }
     @PostMapping("/provider/schedules")
+    @Transactional
     public Map<String,Object> createSchedule(@CurrentUser CurrentPrincipal p,@RequestBody Map<String,Object>b) {
-        long sid=number(b,"staffId"); own("SELECT id FROM staff WHERE id=? AND provider_id=?",sid,providerId(p));required(b,"startAt");required(b,"endAt");
+        long sid=number(b,"staffId"); own("SELECT id FROM staff WHERE id=? AND provider_id=?",sid,lockedShopProviderId(p));required(b,"startAt");required(b,"endAt");
         db.update("INSERT INTO staff_schedules(staff_id,start_at,end_at,status,note) VALUES(?,?,?,?,?)",sid,required(b,"startAt"),required(b,"endAt"),or(text(b,"status"),"AVAILABLE"),text(b,"note"));return Map.of("success",true,"id",lastId());
     }
 
     @PutMapping("/provider/schedules/{id}")
+    @Transactional
     public Map<String,Object> updateSchedule(@CurrentUser CurrentPrincipal p,@PathVariable long id,@RequestBody Map<String,Object>b) {
-        own("SELECT ss.id FROM staff_schedules ss JOIN staff s ON s.id=ss.staff_id WHERE ss.id=? AND s.provider_id=?",id,providerId(p));
+        own("SELECT ss.id FROM staff_schedules ss JOIN staff s ON s.id=ss.staff_id WHERE ss.id=? AND s.provider_id=?",id,lockedShopProviderId(p));
         db.update("UPDATE staff_schedules SET start_at=COALESCE(?,start_at),end_at=COALESCE(?,end_at),status=COALESCE(?,status),note=COALESCE(?,note) WHERE id=?",text(b,"startAt"),text(b,"endAt"),text(b,"status"),text(b,"note"),id);return Map.of("success",true,"id",id);
     }
     @DeleteMapping("/provider/schedules/{id}")
+    @Transactional
     public Map<String,Object> deleteSchedule(@CurrentUser CurrentPrincipal p,@PathVariable long id) {
-        own("SELECT ss.id FROM staff_schedules ss JOIN staff s ON s.id=ss.staff_id WHERE ss.id=? AND s.provider_id=?",id,providerId(p));db.update("DELETE FROM staff_schedules WHERE id=?",id);return Map.of("success",true,"id",id);
+        own("SELECT ss.id FROM staff_schedules ss JOIN staff s ON s.id=ss.staff_id WHERE ss.id=? AND s.provider_id=?",id,lockedShopProviderId(p));db.update("DELETE FROM staff_schedules WHERE id=?",id);return Map.of("success",true,"id",id);
     }
 
     // Provider reporting and relationship views -----------------------------
@@ -430,20 +437,18 @@ public class MarketplaceController {
         Map<String,Object>s=one("SELECT s.* FROM services s JOIN providers pr ON pr.id=s.provider_id WHERE s.id=? AND s.provider_id=? AND s.is_active=1 AND pr.status='APPROVED' AND pr.is_active=1",service,provider);if(s==null)throw new ApiException(400,"Service is unavailable");
         String start = parseBookingStart(request.bookingStart());
         Long staff=request.staffId();
-        if(staff!=null) {
-            own("SELECT st.id FROM staff st WHERE st.id=? AND st.provider_id=? AND st.is_active=1",staff,provider);
-            Integer conflict=db.queryForObject("SELECT COUNT(*) FROM bookings WHERE staff_id=? AND status IN ('PENDING','CONFIRMED','CHECKED_IN','IN_SERVICE') AND booking_start < DATE_ADD(?,INTERVAL ? MINUTE) AND booking_end > ?",Integer.class,staff,start,s.get("duration_minutes"),start);
-            if(conflict != null && conflict > 0) throw new ApiException(409,"Selected staff already has an overlapping booking");
-        }
-        db.update("INSERT INTO bookings(customer_profile_id,pet_id,provider_id,service_id,staff_id,booking_start,booking_end,status,estimated_price,customer_note) VALUES(?,?,?,?,?,?,DATE_ADD(?,INTERVAL ? MINUTE),'PENDING_PAYMENT',?,?)",p.profileId(),pet,provider,service,staff,start,start,s.get("duration_minutes"),s.get("price"),request.customerNote());
+        new WeeklyAvailabilityService(db).validate(provider,staff,LocalDateTime.parse(start),((Number)s.get("duration_minutes")).intValue(),null);
+        db.update("INSERT INTO bookings(customer_profile_id,pet_id,provider_id,service_id,staff_id,booking_start,booking_end,status,estimated_price,customer_note,payment_hold_expires_at) VALUES(?,?,?,?,?,?,DATE_ADD(?,INTERVAL ? MINUTE),'PENDING_PAYMENT',?,?,DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 15 MINUTE))",p.profileId(),pet,provider,service,staff,start,start,s.get("duration_minutes"),s.get("price"),request.customerNote());
         long bookingId=lastId();
         Map<String,Object> payment=wallets.fundBooking(p.profileId(),bookingId,(BigDecimal)s.get("price"),PaymentMethod.from(request.paymentMethod()));
-        Map<String,Object> result=new LinkedHashMap<>(); result.put("success",true);result.put("id",bookingId);result.put("payment",payment);return result;
+        Map<String,Object> result=new LinkedHashMap<>(); result.put("success",true);result.put("id",bookingId);result.put("payment",payment);
+        if ("PENDING_PAYMENT".equals(payment.get("status"))) result.put("paymentHoldExpiresAt",db.queryForObject("SELECT payment_hold_expires_at FROM bookings WHERE id=?",java.sql.Timestamp.class,bookingId).toLocalDateTime().toString());
+        return result;
     }
     @PutMapping("/bookings/{id}/status")
     @Transactional
     public Map<String,Object> bookingStatus(@CurrentUser CurrentPrincipal p,@PathVariable long id,@Valid @RequestBody BookingStatusRequest request) {
-        Map<String,Object> booking=one("SELECT * FROM bookings WHERE id=?",id);if(booking==null)throw new ApiException(404,"Booking not found");
+        Map<String,Object> booking=one("SELECT * FROM bookings WHERE id=? FOR UPDATE",id);if(booking==null)throw new ApiException(404,"Booking not found");
         String next=request.status().trim().toUpperCase(Locale.ROOT); String current=String.valueOf(booking.get("status"));
         boolean customer="CUSTOMER".equals(p.role())&&((Number)booking.get("customer_profile_id")).longValue()==p.profileId()&&"CANCELLED".equals(next);
         boolean provider="PROVIDER".equals(p.role())&&ownsProvider(((Number)booking.get("provider_id")).longValue(),p)&&List.of("CONFIRMED","REJECTED","CHECKED_IN","IN_SERVICE","SERVICE_DONE").contains(next);
@@ -459,9 +464,8 @@ public class MarketplaceController {
         // A cancelled, unpaid booking must not remain an open payment target.
         // This also makes a delayed bank webhook harmless and auditable: the
         // webhook will see a cancelled deposit/booking and cannot create escrow.
-        if ("CANCELLED".equals(next) && "PENDING_PAYMENT".equals(current)) {
-            db.update("UPDATE payment_deposits SET status='CANCELLED' WHERE booking_id=? AND status='CREATED'", id);
-        }
+        // Keep the deposit available for a late bank webhook, which credits the
+        // customer's wallet without resurrecting the cancelled booking.
         if (!customer) {
             db.update("INSERT INTO notifications(recipient_profile_id,title,content,notification_type,reference_type,reference_id) VALUES(?,?,?,?,?,?)",
                 booking.get("customer_profile_id"),
@@ -489,14 +493,18 @@ public class MarketplaceController {
     }
 
     @PutMapping("/bookings/{id}/reschedule")
+    @Transactional
     public Map<String,Object> reschedule(@CurrentUser CurrentPrincipal p,@PathVariable long id,@RequestBody Map<String,Object>b) {
         customer(p); Map<String,Object> booking=one("SELECT * FROM bookings WHERE id=? AND customer_profile_id=?",id,p.profileId());
+        if(booking==null) throw new ApiException(404,"Booking not found");
+        new WeeklyAvailabilityService(db).provider(((Number)booking.get("provider_id")).longValue(),true);
+        booking=one("SELECT * FROM bookings WHERE id=? AND customer_profile_id=? FOR UPDATE",id,p.profileId());
         if(booking==null) throw new ApiException(404,"Booking not found");
         if(!List.of("PENDING","CONFIRMED").contains(String.valueOf(booking.get("status")))) throw new ApiException(409,"This booking can no longer be rescheduled");
         String start=required(b,"bookingStart"); Map<String,Object> service=one("SELECT duration_minutes FROM services WHERE id=?",booking.get("service_id"));
         if(service==null) throw new ApiException(409,"Service unavailable");
         Object staff=booking.get("staff_id");
-        if(staff!=null) { Integer conflicts=db.queryForObject("SELECT COUNT(*) FROM bookings WHERE staff_id=? AND id<>? AND status IN ('PENDING','CONFIRMED','CHECKED_IN','IN_SERVICE') AND booking_start<DATE_ADD(?,INTERVAL ? MINUTE) AND booking_end>?",Integer.class,staff,id,start,service.get("duration_minutes"),start); if(conflicts!=null&&conflicts>0) throw new ApiException(409,"Selected staff already has an overlapping booking"); }
+        new WeeklyAvailabilityService(db).validate(((Number)booking.get("provider_id")).longValue(),staff==null?null:((Number)staff).longValue(),LocalDateTime.parse(parseBookingStart(start)),((Number)service.get("duration_minutes")).intValue(),id);
         db.update("UPDATE bookings SET booking_start=?,booking_end=DATE_ADD(?,INTERVAL ? MINUTE),status='PENDING' WHERE id=?",start,start,service.get("duration_minutes"),id);
         db.update("INSERT INTO booking_status_history(booking_id,previous_status,new_status,changed_by_profile_id,note) VALUES(?,?,?,?,?)",id,booking.get("status"),"PENDING",p.profileId(),"Customer requested reschedule");
         return Map.of("success",true,"id",id,"status","PENDING");
@@ -604,6 +612,16 @@ public class MarketplaceController {
     }
 
     private Map<String,Object> providerFor(CurrentPrincipal p){return providerAccess.requireProviderProfile(p);}
+    private long lockedShopProviderId(CurrentPrincipal p) {
+        long id=shopProviderId(p);
+        new WeeklyAvailabilityService(db).provider(id,true);
+        return id;
+    }
+    private long shopProviderId(CurrentPrincipal p) {
+        Map<String,Object> provider=providerAccess.requireApprovedProvider(p);
+        if (!"SHOP".equals(provider.get("provider_type"))) throw new ApiException(403,"Staff management requires a shop provider");
+        return ((Number)provider.get("id")).longValue();
+    }
     private long providerId(CurrentPrincipal p){return ((Number)providerAccess.requireApprovedProvider(p).get("id")).longValue();}
     private boolean ownsProvider(long id,CurrentPrincipal principal){
         Map<String,Object> provider = providerAccess.requireApprovedProvider(principal);

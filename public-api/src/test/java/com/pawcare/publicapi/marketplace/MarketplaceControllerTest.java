@@ -190,7 +190,7 @@ class MarketplaceControllerTest {
     }
 
     @Test
-    void customerCanCancelPendingPaymentAndClosesOpenDeposit() {
+    void customerCanCancelPendingPaymentWithoutBlockingLateDeposit() {
         when(db.queryForList(anyString(), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0, String.class);
             if (sql.startsWith("SELECT * FROM bookings")) {
@@ -205,7 +205,7 @@ class MarketplaceControllerTest {
 
         assertEquals("CANCELLED", result.get("status"));
         verify(wallets).releaseEscrowForBooking(77L, "customer cancelled booking");
-        verify(db).update("UPDATE payment_deposits SET status='CANCELLED' WHERE booking_id=? AND status='CREATED'", 77L);
+        verify(db, never()).update("UPDATE payment_deposits SET status='CANCELLED' WHERE booking_id=? AND status='CREATED'", 77L);
     }
 
     private static CurrentPrincipal customer() {
