@@ -20,4 +20,11 @@ Nhánh: `codex/weekly-booking`, tạo từ `master` tại `16b0581`. Đây là k
 4. API khả dụng và tạo booking dùng chung quy tắc, không trả thông tin liên hệ nhân viên cho client công khai.
 5. Kiểm tra đồng thời trên MySQL thật, không chỉ kiểm tra bằng mock; kiểm tra toàn vẹn ví và sổ cái ở các tình huống thanh toán và hết hạn.
 
-Chưa có migration, API mới, kiểm tra thực thi hoặc hợp đồng bàn giao frontend. Không coi chức năng chống trùng đã hoàn thành.
+## Quyết định sau khi trao đổi
+
+- Người đặt trước được giữ chỗ 15 phút tính từ lúc tạo booking; người đến sau phải chọn giờ khác. Nếu thanh toán trong hạn, đơn chờ Provider duyệt.
+- Sau hạn giữ chỗ, khoản VietQR nhận được vẫn phải được ghi nhận chính xác một lần vào ví khả dụng của khách, gửi thông báo và không tự giữ escrow hay xác nhận đơn đã mất chỗ. Hủy/từ chối sau khi giữ escrow trả tiền về ví theo luồng hiện có.
+- Không thể áp dụng chỉ bằng một điều kiện thời gian trong truy vấn. Cần thống nhất thứ tự khóa booking, deposit và tài nguyên lịch ở mọi luồng, xử lý webhook lặp, và đối chiếu giao dịch chuyển đến muộn để không mất tiền hoặc ghi hai lần.
+- Phác thảo cấu trúc nằm tại `docs/design/025_weekly_availability.sql.draft`, chưa sẵn sàng áp dụng. Mặc định ca cũ được giữ nguyên; không giả định lặp lại. Cần quyết định cách xử lý từng booking cũ không có thời hạn giữ chỗ trước khi hoàn thiện migration.
+
+Chưa có migration sẵn sàng chạy, API mới, kiểm tra thực thi hoặc hợp đồng bàn giao frontend. Không coi chức năng chống trùng đã hoàn thành.
