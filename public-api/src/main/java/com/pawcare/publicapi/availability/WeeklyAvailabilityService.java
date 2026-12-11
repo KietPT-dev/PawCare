@@ -34,7 +34,7 @@ public class WeeklyAvailabilityService {
         if (!start.toLocalDate().equals(end.toLocalDate())) throw new ApiException(409, "Booking must fit within one working day");
         Integer shifts=db.queryForObject("SELECT COUNT(*) FROM provider_weekly_availability WHERE provider_id=? AND staff_id <=> ? AND weekday=? AND is_active=1 AND start_time<=? AND end_time>=?",Integer.class,providerId,staffId,start.getDayOfWeek().getValue(),start.toLocalTime().toString(),end.toLocalTime().toString());
         if (shifts==null || shifts==0) throw new ApiException(409, "Requested time is outside working hours", "OUTSIDE_WORKING_HOURS", Map.of());
-        Integer overlaps=db.queryForObject("SELECT COUNT(*) FROM bookings WHERE provider_id=? AND (? IS NULL OR id<>?) AND (? IS NULL OR staff_id=?) AND status IN ('PENDING_PAYMENT','PENDING_APPROVAL','PENDING','CONFIRMED','CHECKED_IN','IN_SERVICE') AND booking_start<? AND booking_end>?",Integer.class,providerId,excludeBooking,excludeBooking,staffId,staffId,Timestamp.valueOf(end),Timestamp.valueOf(start));
+        Integer overlaps=db.queryForObject("SELECT COUNT(*) FROM bookings WHERE provider_id=? AND (? IS NULL OR id<>?) AND (? IS NULL OR staff_id=?) AND (status IN ('PENDING_APPROVAL','PENDING','CONFIRMED','CHECKED_IN','IN_SERVICE') OR (status='PENDING_PAYMENT' AND (payment_hold_expires_at IS NULL OR payment_hold_expires_at>CURRENT_TIMESTAMP))) AND booking_start<? AND booking_end>?",Integer.class,providerId,excludeBooking,excludeBooking,staffId,staffId,Timestamp.valueOf(end),Timestamp.valueOf(start));
         if (overlaps!=null && overlaps>0) throw new ApiException(409,"This time has already been booked", "SLOT_TAKEN", Map.of());
     }
 }
