@@ -137,18 +137,32 @@ public class WalletService {
         if (!matcher.find()) throw new ApiException(400, "Payment code PAW{id} was not found in transfer content");
         String paymentCode = "PAW" + matcher.group(1);
 
-        Map<String, Object> duplicate = one("SELECT id,booking_id,status FROM payment_deposits WHERE bank_tran_id=? FOR UPDATE", bankTransactionId);
-        if (duplicate != null) return Map.of("success", true, "idempotent", true, "depositId", duplicate.get("id"), "status", duplicate.get("status"));
-
         Map<String, Object> deposit = one("SELECT * FROM payment_deposits WHERE payment_code=? FOR UPDATE", paymentCode);
         if (deposit == null) throw new ApiException(404, "Payment code not found");
-        if (deposit.get("bank_tran_id") != null && !bankTransactionId.equals(String.valueOf(deposit.get("bank_tran_id"))))
-            throw new ApiException(409, "A different bank transfer already used this payment code; manual reconciliation required", "PAYMENT_RECONCILIATION_REQUIRED", Map.of());
+        long depositId=((Number)deposit.get("id")).longValue();
+        Map<String,Object> seen=one("SELECT payment_deposit_id,outcome FROM payment_bank_transfers WHERE bank_tran_id=? FOR UPDATE",bankTransactionId);
+        if(seen!=null) {
+            if(((Number)seen.get("payment_deposit_id")).longValue()!=depositId) throw new ApiException(409,"Bank transaction belongs to another payment code");
+            return Map.of("success",true,"idempotent",true,"depositId",depositId,"status",String.valueOf(deposit.get("status")),"creditedToWallet","EXTRA_WALLET".equals(seen.get("outcome")));
+        }
+        if(deposit.get("bank_tran_id")!=null && !bankTransactionId.equals(String.valueOf(deposit.get("bank_tran_id")))) {
+            db.update("INSERT INTO payment_bank_transfers(bank_tran_id,payment_deposit_id,amount,outcome) VALUES(?,?,?,'EXTRA_WALLET')",bankTransactionId,depositId,money(received));
+            long customer=((Number)deposit.get("user_id")).longValue();
+            Map<String,Object> wallet=lockWallet(USER,customer);
+            BigDecimal before=money((BigDecimal)wallet.get("available_balance")),after=before.add(money(received));
+            db.update("UPDATE wallets SET available_balance=? WHERE id=?",after,wallet.get("id"));
+            Long booking=deposit.get("booking_id")==null?null:((Number)deposit.get("booking_id")).longValue();
+            transaction(wallet,booking,"DEPOSIT",money(received),before,after,"Additional VietQR transfer credited to wallet: "+bankTransactionId);
+            db.update("INSERT INTO notifications(recipient_profile_id,title,content,notification_type,reference_type,reference_id) VALUES(?,?,?,?,?,?)",customer,"Tiền đã được cộng vào ví","Khoản chuyển bổ sung cho mã "+paymentCode+" đã được cộng vào ví PawCare.","WALLET","PAYMENT_DEPOSIT",depositId);
+            if(aiOutbox!=null) aiOutbox.enqueue("PAYMENT_DEPOSIT",depositId,"PAYMENT_DEPOSIT_EXTRA_PAID",Map.of("hasBooking",booking!=null));
+            return Map.of("success",true,"idempotent",false,"depositId",depositId,"status",String.valueOf(deposit.get("status")),"creditedToWallet",true);
+        }
         if ("ESCROW_HELD".equals(deposit.get("status")) || "PAID".equals(deposit.get("status"))) {
-            return Map.of("success", true, "idempotent", true, "depositId", deposit.get("id"), "status", deposit.get("status"));
+            throw new ApiException(409,"Payment has no recorded bank transaction; manual reconciliation required", "PAYMENT_RECONCILIATION_REQUIRED", Map.of());
         }
         BigDecimal expected = money((BigDecimal) deposit.get("amount"));
         if (money(received).compareTo(expected) != 0) throw new ApiException(409, "Transferred amount does not match payment deposit");
+        db.update("INSERT INTO payment_bank_transfers(bank_tran_id,payment_deposit_id,amount,outcome) VALUES(?,?,?,'PRIMARY')",bankTransactionId,depositId,expected);
 
         long userId = ((Number) deposit.get("user_id")).longValue();
         if (deposit.get("booking_id") == null) {

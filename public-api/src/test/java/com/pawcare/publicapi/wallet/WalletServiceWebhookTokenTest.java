@@ -55,8 +55,11 @@ class WalletServiceWebhookTokenTest {
     void duplicateBankTransactionReturnsIdempotentResultWithoutMovingMoneyAgain() {
         JdbcTemplate db = mock(JdbcTemplate.class);
         BookingWorkflowOutbox outbox = mock(BookingWorkflowOutbox.class);
-        when(db.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
-                "id", 8L, "booking_id", 77L, "status", "ESCROW_HELD")));
+        when(db.queryForList(anyString(), any(Object[].class))).thenAnswer(call -> {
+            String sql=call.getArgument(0);
+            if(sql.contains("payment_bank_transfers")) return List.of(Map.of("payment_deposit_id",8L,"outcome","PRIMARY"));
+            return List.of(Map.of("id",8L,"booking_id",77L,"status","ESCROW_HELD"));
+        });
         WalletService service = new WalletService(db, outbox, "webhook-secret", "MB", "123", "PawCare");
 
         Map<String, Object> result = service.processBankWebhook("Bearer webhook-secret", Map.of(

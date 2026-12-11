@@ -52,6 +52,15 @@ class LatePaymentMysqlIT {
   assertEquals("PENDING_APPROVAL",db.queryForObject("SELECT status FROM bookings WHERE id=?",String.class,id));
   assertEquals(0,new BigDecimal("50000").compareTo(db.queryForObject("SELECT locked_balance FROM wallets WHERE owner_type='USER' AND owner_id=?",BigDecimal.class,id)));
   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM wallet_transactions WHERE booking_id=? AND type='ESCROW_HOLD'",Integer.class,id));
+  var extra=Map.<String,Object>of("referenceCode","fixture-extra-"+id,"content","PAW"+id,"transferAmount",25000);
+  var extraPool=Executors.newFixedThreadPool(2);var gate=new CountDownLatch(1);
+  Callable<Map<String,Object>> deliver=()->{gate.await();return tx.execute(s->svc.processBankWebhook("secret",extra));};
+  var ea=extraPool.submit(deliver);var eb=extraPool.submit(deliver);gate.countDown();
+  var extraResult=ea.get(15,TimeUnit.SECONDS);var extraRetry=eb.get(15,TimeUnit.SECONDS);extraPool.shutdown();
+  assertEquals(true,extraResult.get("creditedToWallet"));assertEquals(true,extraRetry.get("creditedToWallet"));
+  assertNotEquals(extraResult.get("idempotent"),extraRetry.get("idempotent"));
+  assertEquals(0,new BigDecimal("25000").compareTo(db.queryForObject("SELECT available_balance FROM wallets WHERE owner_type='USER' AND owner_id=?",BigDecimal.class,id)));
+  assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM payment_bank_transfers WHERE payment_deposit_id=?",Integer.class,id));
  }
  @Test void expiredHoldBecomesExpiredOnlyOnce() throws Exception {
   var ds=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/pawcare_weekly_schema_verify_20261212?serverTimezone=Asia/Ho_Chi_Minh","root","");

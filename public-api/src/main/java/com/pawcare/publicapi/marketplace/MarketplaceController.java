@@ -448,6 +448,9 @@ public class MarketplaceController {
     @PutMapping("/bookings/{id}/status")
     @Transactional
     public Map<String,Object> bookingStatus(@CurrentUser CurrentPrincipal p,@PathVariable long id,@Valid @RequestBody BookingStatusRequest request) {
+        // Webhooks lock deposit before booking; use the same order to avoid a
+        // deposit/booking deadlock when a customer cancels while payment arrives.
+        db.queryForList("SELECT id FROM payment_deposits WHERE booking_id=? FOR UPDATE",id);
         Map<String,Object> booking=one("SELECT * FROM bookings WHERE id=? FOR UPDATE",id);if(booking==null)throw new ApiException(404,"Booking not found");
         String next=request.status().trim().toUpperCase(Locale.ROOT); String current=String.valueOf(booking.get("status"));
         boolean customer="CUSTOMER".equals(p.role())&&((Number)booking.get("customer_profile_id")).longValue()==p.profileId()&&"CANCELLED".equals(next);
