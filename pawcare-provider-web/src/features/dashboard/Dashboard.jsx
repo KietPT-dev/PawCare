@@ -3,8 +3,11 @@ import { Metric, Empty, Status, Badge } from '../../shared/ui'
 import { money, dateTime } from '../../shared/format'
 import { Icons } from '../../shared/icons'
 import RevenueChart from '../../shared/RevenueChart'
+import { resolveProviderProfileMeta } from '../operations/operationsModel'
 
-export default function Dashboard({ bookings = [], dashboard = {}, onNavigate }) {
+export default function Dashboard({ bookings = [], dashboard = {}, providerProfile = null, onNavigate }) {
+  const providerMeta = useMemo(() => resolveProviderProfileMeta(providerProfile), [providerProfile])
+  const isIndividual = providerMeta.providerType === 'INDIVIDUAL'
   const [timeRange, setTimeRange] = useState('all') // 'today', '7d', '30d', 'all'
   const [bookingTab, setBookingTab] = useState('today') // 'today' or 'recent'
 
@@ -123,10 +126,10 @@ export default function Dashboard({ bookings = [], dashboard = {}, onNavigate })
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => onNavigate('schedules')}
+            onClick={() => onNavigate(isIndividual ? 'availability' : 'schedules')}
           >
             <Icons.Calendar size={16} />
-            <span>Lịch làm việc</span>
+            <span>{isIndividual ? 'Lịch nhận khách' : 'Lịch làm việc'}</span>
           </button>
           <button
             type="button"
@@ -417,20 +420,34 @@ export default function Dashboard({ bookings = [], dashboard = {}, onNavigate })
               <h3 className="panel-title">Tình trạng cơ sở & Escrow</h3>
               <p className="panel-subtitle">Chỉ số vận hành & quy chuẩn bảo vệ</p>
             </div>
-            <span className="badge badge-success">
+            <span className={`badge ${providerMeta.acceptingBookings === true ? 'badge-success' : 'badge-warning'}`}>
               <span className="badge-dot" />
-              Đang hoạt động
+              {providerMeta.acceptingBookings === true ? 'Đang nhận khách' : providerMeta.acceptingBookings === false ? 'Tạm đóng nhận đơn' : 'Chưa xác định'}
             </span>
           </div>
 
           <div className="clinic-status-card">
             <div className="status-item">
-              <div className="status-icon success">
-                <Icons.CheckCircle size={20} />
+              <div className={`status-icon ${providerMeta.acceptingBookings === true ? 'success' : 'warning'}`}>
+                {providerMeta.acceptingBookings === true ? <Icons.CheckCircle size={20} /> : <Icons.Clock size={20} />}
               </div>
               <div className="status-meta">
-                <strong>Cơ sở sẵn sàng nhận khách</strong>
-                <p>Hệ thống tự động đồng bộ lịch làm việc và nhận đơn booking.</p>
+                <strong>
+                  {providerMeta.acceptingBookings === null
+                    ? 'Chưa xác định trạng thái nhận khách'
+                    : providerMeta.acceptingBookings === false
+                    ? 'Đang tạm đóng nhận booking mới'
+                    : isIndividual
+                      ? 'Đối tác cá nhân sẵn sàng nhận khách'
+                      : 'Cơ sở sẵn sàng nhận khách'}
+                </strong>
+                <p>
+                  {providerMeta.acceptingBookings === null
+                    ? 'Không lấy được trạng thái nhận khách. Vui lòng làm mới để thử lại.'
+                    : providerMeta.acceptingBookings === false
+                    ? 'Khách không thể đặt đơn mới lúc này; các booking đã có vẫn cần xử lý.'
+                    : 'Hệ thống tự động đồng bộ lịch lặp hằng tuần và nhận đơn booking.'}
+                </p>
               </div>
             </div>
 
@@ -487,10 +504,10 @@ export default function Dashboard({ bookings = [], dashboard = {}, onNavigate })
               <button
                 type="button"
                 className="quick-link-btn"
-                onClick={() => onNavigate('staff')}
+                onClick={() => onNavigate(isIndividual ? 'availability' : 'staff')}
               >
-                <Icons.Staff size={18} />
-                <span>Nhân viên chăm sóc</span>
+                {isIndividual ? <Icons.Schedules size={18} /> : <Icons.Staff size={18} />}
+                <span>{isIndividual ? 'Lịch nhận khách' : 'Nhân viên chăm sóc'}</span>
               </button>
               <button
                 type="button"

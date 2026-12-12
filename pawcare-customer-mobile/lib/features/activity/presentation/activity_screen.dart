@@ -4,6 +4,7 @@ import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ui.dart';
 import '../../../core/utils/app_formatters.dart';
+import '../../../core/utils/vietnam_time.dart';
 import '../../../core/network/api_messages.dart';
 import '../../../core/state/customer_data_refresh.dart';
 import '../../disputes/presentation/dispute_correspondence_screen.dart';
@@ -121,7 +122,12 @@ class _ActivityScreenState extends State<ActivityScreen> {
                   if (s.hasError || s.data == null) {
                     return _Message.error(s.error, _changed);
                   }
-                  final ended = {'COMPLETED', 'REJECTED', 'CANCELLED'};
+                  final ended = {
+                    'COMPLETED',
+                    'REJECTED',
+                    'CANCELLED',
+                    'EXPIRED',
+                  };
                   final rows = s.data!.bookings
                       .where((b) => _tab == 0
                           ? !ended.contains('${b['status']}')
@@ -456,9 +462,27 @@ class _Card extends StatelessWidget {
                         fontSize: 14,
                         color: Theme.of(c).colorScheme.onSurfaceVariant)),
                 const SizedBox(height: 8),
-                if ({
-                  'PENDING_PAYMENT',
+                if (status == 'PENDING_PAYMENT')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      VietnamTime.isHoldExpired(
+                              b['payment_hold_expires_at'] ??
+                                  b['paymentHoldExpiresAt'])
+                          ? 'Đã quá hạn giữ chỗ 15 phút — đang đồng bộ trạng thái.'
+                          : b['payment_hold_expires_at'] != null
+                              ? 'Giữ chỗ chờ thanh toán đến ${VietnamTime.formatServerDeadlineVi(b['payment_hold_expires_at'])}'
+                              : 'Đang chờ thanh toán đặt lịch.',
+                      style: const TextStyle(
+                        color: Color(0xFFB45309),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  )
+                else if ({
                   'PENDING_APPROVAL',
+                  'PENDING',
                   'CONFIRMED',
                   'CHECKED_IN',
                   'IN_SERVICE',

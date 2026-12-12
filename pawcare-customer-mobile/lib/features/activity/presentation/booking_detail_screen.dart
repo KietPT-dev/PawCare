@@ -5,8 +5,11 @@ import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_formatters.dart';
+import '../../../core/utils/booking_wallet_events.dart';
+import '../../../core/utils/vietnam_time.dart';
 import '../../../core/widgets/ui.dart';
 import '../../booking/presentation/booking_checkout_screen.dart';
+import '../../booking/presentation/booking_screen.dart';
 import '../../chat/presentation/conversation_screen.dart';
 import '../../disputes/presentation/dispute_correspondence_screen.dart';
 
@@ -29,6 +32,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
     with WidgetsBindingObserver {
   late Future<Map<String, dynamic>?> _booking;
   Map<String, dynamic>? _disputeDossier;
+  num? _lateWalletCreditAmount;
+  num? _escrowRefundAmount;
   late int _bookingsVersion;
   late int _complaintsVersion;
 
@@ -87,9 +92,33 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
     }
     if (found == null) {
       _disputeDossier = null;
+      _lateWalletCreditAmount = null;
+      _escrowRefundAmount = null;
       return null;
     }
     final status = '${found['status'] ?? ''}';
+    _lateWalletCreditAmount = null;
+    _escrowRefundAmount = null;
+    if ({'EXPIRED', 'CANCELLED', 'REJECTED'}.contains(status)) {
+      try {
+        final txs = await widget.api.walletTransactions();
+        for (final tx in txs) {
+          if ('${tx['booking_id'] ?? tx['bookingId']}' !=
+              '${widget.bookingId}') {
+            continue;
+          }
+          final rawAmt = tx['amount'];
+          final amt =
+              (rawAmt is num ? rawAmt : num.tryParse('${rawAmt ?? 0}') ?? 0)
+                  .abs();
+          if (BookingWalletEvents.isLateCredit(tx)) {
+            _lateWalletCreditAmount = amt;
+          } else if (BookingWalletEvents.isEscrowRefund(tx)) {
+            _escrowRefundAmount = amt;
+          }
+        }
+      } catch (_) {}
+    }
     if ({'DISPUTED', 'SYSTEM_REVIEW', 'COMPLETED', 'CANCELLED'}
         .contains(status)) {
       try {
@@ -327,6 +356,12 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
       try {
         await widget.api
             .put('/bookings/${b['id']}/status', {'status': 'CANCELLED'});
+        CustomerDataRefresh.instance.invalidate(const [
+          CustomerResource.bookings,
+          CustomerResource.wallet,
+          CustomerResource.walletTransactions,
+          CustomerResource.notifications,
+        ]);
         if (!mounted) return;
         Navigator.of(context, rootNavigator: true).pop();
         setState(_reload);
@@ -373,7 +408,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
       return false;
     }
     final dStatus = '${d['status'] ?? ''}'.toUpperCase();
-    final hasThread = d['messages'] is List && (d['messages'] as List).isNotEmpty;
+    final hasThread =
+        d['messages'] is List && (d['messages'] as List).isNotEmpty;
     if (status == 'SYSTEM_REVIEW') {
       return true;
     }
@@ -638,7 +674,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                                 ),
                               ),
                             ),
-                            BookingStatusChip(status),
+                            const SizedBox(width: 8),
+                            Flexible(child: BookingStatusChip(status)),
                           ],
                         ),
                         const SizedBox(height: 16),
@@ -657,14 +694,16 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                             const Icon(Icons.calendar_today_rounded,
                                 size: 16, color: AppColors.teal),
                             const SizedBox(width: 6),
-                            Text(
-                              AppFormatters.dateTime(b['booking_start']),
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                color: isDark
-                                    ? const Color(0xFFCBD5E1)
-                                    : const Color(0xFF334155),
-                                fontWeight: FontWeight.w600,
+                            Expanded(
+                              child: Text(
+                                AppFormatters.dateTime(b['booking_start']),
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: isDark
+                                      ? const Color(0xFFCBD5E1)
+                                      : const Color(0xFF334155),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
@@ -696,8 +735,11 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                           ],
                         ),
                         const Divider(height: 28),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
                           children: [
                             const Text(
                               'Tổng chi phí:',
@@ -716,9 +758,63 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                             ),
                           ],
                         ),
-                        if ({
-                          'PENDING_PAYMENT',
+                        if (status == 'PENDING_PAYMENT') ...[
+                          const SizedBox(height: 12),
+                          Builder(
+                            builder: (_) {
+                              final rawExpires = b['payment_hold_expires_at'] ??
+                                  b['paymentHoldExpiresAt'];
+                              final holdExpired =
+                                  VietnamTime.isHoldExpired(rawExpires);
+                              final deadlineLabel =
+                                  VietnamTime.formatServerDeadlineVi(
+                                      rawExpires);
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF59E0B)
+                                      .withValues(alpha: isDark ? .18 : .10),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: const Color(0xFFF59E0B)
+                                        .withValues(alpha: .35),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      holdExpired
+                                          ? Icons.timer_off_outlined
+                                          : Icons.timer_outlined,
+                                      size: 18,
+                                      color: const Color(0xFFD97706),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        holdExpired
+                                            ? 'Đã hết thời hạn giữ chỗ 15 phút — máy chủ đang cập nhật trạng thái Hết hạn và mở lại khung giờ.'
+                                            : deadlineLabel.isNotEmpty
+                                                ? 'Đang giữ chỗ chờ thanh toán đến $deadlineLabel (Giờ VN).'
+                                                : 'Đơn đang chờ thanh toán để giữ tiền vào Escrow.',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: isDark
+                                              ? const Color(0xFFFDE68A)
+                                              : const Color(0xFF92400E),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ] else if ({
                           'PENDING_APPROVAL',
+                          'PENDING',
                           'CONFIRMED',
                           'CHECKED_IN',
                           'IN_SERVICE',
@@ -744,13 +840,103 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Tiền dịch vụ đang được giữ an toàn trong PawCare Escrow.',
+                                    status == 'PENDING_APPROVAL' ||
+                                            status == 'PENDING'
+                                        ? 'Đã giữ tiền qua PawCare Escrow · Đang chờ Provider duyệt lịch hẹn.'
+                                        : 'Tiền dịch vụ đang được giữ an toàn trong PawCare Escrow.',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: isDark
                                           ? const Color(0xFF94A3B8)
                                           : const Color(0xFF0F766E),
                                       fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (_lateWalletCreditAmount != null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppColors.teal
+                                  .withValues(alpha: isDark ? .18 : .10),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                  color: AppColors.teal.withValues(alpha: .35)),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.account_balance_wallet_rounded,
+                                    size: 18, color: AppColors.teal),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Khoản chuyển khoản đến muộn (${AppFormatters.money(_lateWalletCreditAmount)}) đã được cộng vào số dư Ví PawCare của bạn. Đơn cũ không tự khôi phục.',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      height: 1.4,
+                                      fontWeight: FontWeight.w600,
+                                      color: isDark
+                                          ? const Color(0xFFE2E8F0)
+                                          : const Color(0xFF0F766E),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else if (status == 'EXPIRED') ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF334155)
+                                      .withValues(alpha: .45)
+                                  : const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Text(
+                              'Đơn đặt lịch đã hết hạn giữ chỗ 15 phút và khung giờ đã được mở lại. Nếu tiền chuyển khoản đến sau hạn, hệ thống sẽ tự cộng vào Ví PawCare.',
+                              style: TextStyle(fontSize: 12.5, height: 1.4),
+                            ),
+                          ),
+                        ],
+                        if (_escrowRefundAmount != null &&
+                            {'REJECTED', 'CANCELLED'}.contains(status)) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF7C3AED)
+                                  .withValues(alpha: isDark ? .18 : .09),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFF7C3AED)
+                                    .withValues(alpha: .32),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.replay_rounded,
+                                    size: 18, color: Color(0xFF7C3AED)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    status == 'REJECTED'
+                                        ? 'Đối tác đã từ chối lịch hẹn · Đã hoàn ${AppFormatters.money(_escrowRefundAmount)} về số dư Ví PawCare.'
+                                        : 'Đã hoàn ${AppFormatters.money(_escrowRefundAmount)} từ Escrow về số dư Ví PawCare.',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: isDark
+                                          ? const Color(0xFFE9D5FF)
+                                          : const Color(0xFF5B21B6),
                                     ),
                                   ),
                                 ),
@@ -1026,14 +1212,44 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                     ),
                   ],
 
-                  // Nút Thanh toán ngay nếu đang PENDING_PAYMENT
+                  // Nút Đổi lịch hẹn cho đơn CONFIRMED / PENDING
+                  if ({'CONFIRMED', 'PENDING'}.contains(status)) ...[
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 48,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('reschedule-booking-btn'),
+                        onPressed: () => _openRescheduleSheet(b),
+                        icon: const Icon(Icons.edit_calendar_rounded, size: 19),
+                        label: const Text(
+                          'Đổi lịch hẹn',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14.5,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.teal,
+                          side: BorderSide(
+                            color: AppColors.teal.withValues(alpha: .45),
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  // Nút Xem trạng thái thanh toán VietQR nếu đang PENDING_PAYMENT
                   if (status == 'PENDING_PAYMENT') ...[
                     const SizedBox(height: 16),
                     SizedBox(
                       height: 50,
                       child: FilledButton.icon(
                         onPressed: () async {
-                          await Navigator.of(context).push(
+                          final outcome = await Navigator.of(context)
+                              .push<BookingCheckoutOutcome>(
                             MaterialPageRoute(
                               builder: (_) => BookingCheckoutScreen(
                                 api: widget.api,
@@ -1041,16 +1257,56 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                               ),
                             ),
                           );
+                          if (!mounted) return;
                           setState(_reload);
+                          if (outcome?.action ==
+                              BookingCheckoutAction.rechooseSlot) {
+                            _openRebookAtProvider(b);
+                          }
                         },
-                        icon: const Icon(Icons.payment_rounded, size: 20),
-                        label: const Text('Thanh toán ngay',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 15)),
+                        icon: const Icon(Icons.qr_code_rounded, size: 20),
+                        label: Text(
+                          VietnamTime.isHoldExpired(
+                                  b['payment_hold_expires_at'] ??
+                                      b['paymentHoldExpiresAt'])
+                              ? 'Kiểm tra kết quả giữ chỗ & Ví'
+                              : 'Xem mã VietQR & hạn giữ chỗ',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
                         style: FilledButton.styleFrom(
                           backgroundColor: AppColors.teal,
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  // Nút Đặt lại khung giờ khác khi đơn EXPIRED / REJECTED / CANCELLED
+                  if ({'EXPIRED', 'REJECTED', 'CANCELLED'}
+                      .contains(status)) ...[
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 50,
+                      child: FilledButton.icon(
+                        key: const ValueKey('rebook-provider-btn'),
+                        onPressed: () => _openRebookAtProvider(b),
+                        icon: const Icon(Icons.event_repeat_rounded, size: 20),
+                        label: const Text(
+                          'Chọn lịch mới tại đối tác này',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.teal,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
                       ),
                     ),
@@ -1081,6 +1337,285 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openRebookAtProvider(Map<String, dynamic> b) async {
+    final providerId =
+        int.tryParse('${b['provider_id'] ?? b['providerId'] ?? ''}') ?? 0;
+    final serviceId =
+        int.tryParse('${b['service_id'] ?? b['serviceId'] ?? ''}');
+    if (providerId <= 0) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => BookingScreen(
+          api: widget.api,
+          providerId: providerId,
+          providerName: '${b['provider_name'] ?? 'Đối tác PawCare'}',
+          initialServiceId: serviceId,
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(_reload);
+    }
+  }
+
+  Future<void> _openRescheduleSheet(Map<String, dynamic> b) async {
+    final changed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _RescheduleSlotSheet(
+        api: widget.api,
+        booking: b,
+      ),
+    );
+    if (changed == true && mounted) {
+      CustomerDataRefresh.instance.invalidate(const [
+        CustomerResource.bookings,
+        CustomerResource.notifications,
+      ]);
+      setState(_reload);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Đã gửi yêu cầu đổi lịch hẹn — chờ đối tác xác nhận.'),
+        ),
+      );
+    }
+  }
+}
+
+class _RescheduleSlotSheet extends StatefulWidget {
+  const _RescheduleSlotSheet({
+    required this.api,
+    required this.booking,
+  });
+
+  final PawCareApi api;
+  final Map<String, dynamic> booking;
+
+  @override
+  State<_RescheduleSlotSheet> createState() => _RescheduleSlotSheetState();
+}
+
+class _RescheduleSlotSheetState extends State<_RescheduleSlotSheet> {
+  late DateTime _date;
+  List<String> _slots = const [];
+  String? _selectedSlot;
+  bool _loading = true;
+  bool _submitting = false;
+  bool _providerClosed = false;
+  String? _error;
+
+  int get _bookingId => int.tryParse('${widget.booking['id']}') ?? 0;
+  int get _providerId =>
+      int.tryParse(
+          '${widget.booking['provider_id'] ?? widget.booking['providerId'] ?? ''}') ??
+      0;
+  int get _serviceId =>
+      int.tryParse(
+          '${widget.booking['service_id'] ?? widget.booking['serviceId'] ?? ''}') ??
+      0;
+  int? get _staffId => int.tryParse(
+      '${widget.booking['staff_id'] ?? widget.booking['staffId'] ?? ''}');
+
+  @override
+  void initState() {
+    super.initState();
+    _date = VietnamTime.defaultBookingDate();
+    _loadSlots();
+  }
+
+  Future<void> _loadSlots() async {
+    if (_providerId <= 0 || _serviceId <= 0) {
+      setState(() {
+        _loading = false;
+        _error = 'Thiếu thông tin dịch vụ để tải khung giờ mới.';
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _selectedSlot = null;
+    });
+    try {
+      final res = await widget.api.bookingAvailability(
+        providerId: _providerId,
+        serviceId: _serviceId,
+        date: VietnamTime.formatYmd(_date),
+        staffId: _staffId,
+      );
+      if (!mounted) return;
+      final accepting = res['acceptingBookings'];
+      final isClosed =
+          accepting == false || accepting == 0 || '$accepting' == '0';
+      final rawSlots = res['slots'];
+      final list = rawSlots is List
+          ? rawSlots.map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+          : <String>[];
+      setState(() {
+        _providerClosed = isClosed;
+        _slots = list;
+        _loading = false;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _slots = const [];
+        _error = ApiMessages.friendly(err);
+      });
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final vnNow = VietnamTime.now();
+    final first = DateTime(vnNow.year, vnNow.month, vnNow.day);
+    final picked = await showDatePicker(
+      context: context,
+      firstDate: first,
+      lastDate: first.add(const Duration(days: 180)),
+      initialDate: _date.isBefore(first) ? first : _date,
+    );
+    if (picked != null) {
+      setState(() => _date = picked);
+      await _loadSlots();
+    }
+  }
+
+  Future<void> _submitReschedule() async {
+    if (_selectedSlot == null || _submitting) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await widget.api.rescheduleBooking(
+        bookingId: _bookingId,
+        bookingStart: _selectedSlot!,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = ApiMessages.friendly(err);
+        _selectedSlot = null;
+      });
+      if (ApiMessages.bookingConflictCode(err) != null) {
+        await _loadSlots();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return LiquidModalSheet(
+      title: 'Đổi lịch hẹn #$_bookingId',
+      subtitle: 'Chọn ngày và khung giờ trống thực tế (Giờ Việt Nam)',
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _submitting ? null : _pickDate,
+              icon: const Icon(Icons.calendar_today_rounded, size: 18),
+              label: Text(
+                '${VietnamTime.weekdayVi(_date)}, ${VietnamTime.formatDmy(_date)}',
+              ),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(46),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (_error != null) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.coral.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.coral,
+                  ),
+                ),
+              ),
+            ],
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 28),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_providerClosed)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  'Đối tác hiện đang tạm đóng nhận lịch mới nên chưa thể đổi sang giờ khác.',
+                  textAlign: TextAlign.center,
+                ),
+              )
+            else if (_slots.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  'Không còn khung giờ trống nào trong ngày đã chọn. Hãy chọn một ngày khác.',
+                  textAlign: TextAlign.center,
+                ),
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _slots.map((slotIso) {
+                  final selected = _selectedSlot == slotIso;
+                  final label = VietnamTime.formatSlotTime(slotIso);
+                  return ChoiceChip(
+                    label: Text(
+                      label,
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    selected: selected,
+                    selectedColor: AppColors.teal,
+                    labelStyle: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: selected
+                          ? Colors.white
+                          : (isDark ? Colors.white : AppColors.navy),
+                    ),
+                    onSelected: _submitting
+                        ? null
+                        : (_) => setState(() => _selectedSlot = slotIso),
+                  );
+                }).toList(),
+              ),
+            const SizedBox(height: 20),
+            SizedBox(
+              height: 48,
+              child: FilledButton(
+                onPressed: (_selectedSlot == null || _submitting || _loading)
+                    ? null
+                    : _submitReschedule,
+                child: Text(
+                  _submitting ? 'Đang lưu giờ mới...' : 'Xác nhận đổi lịch',
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

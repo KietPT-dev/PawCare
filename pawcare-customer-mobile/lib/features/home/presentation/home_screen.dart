@@ -10,6 +10,7 @@ import '../../../core/widgets/ui.dart';
 import '../../discovery/presentation/discovery_screen.dart';
 import '../../discovery/presentation/discovery_state.dart';
 import '../../discovery/presentation/provider_detail_screen.dart';
+import '../../discovery/provider_availability_meta.dart';
 import '../../notifications/notification_center.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -559,10 +560,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ? '${rating.average!.toStringAsFixed(1)} (${rating.count})'
                                 : rating.average!.toStringAsFixed(1))
                             : 'Mới';
-                        final typeLabel =
-                            '${provider['provider_type'] ?? ''}' == 'INDIVIDUAL'
-                                ? 'Chăm sóc cá nhân'
-                                : 'Cơ sở đối tác';
+                        final availMeta =
+                            ProviderAvailabilityMeta.fromMap(provider);
+                        final typeLabel = availMeta.isIndividual
+                            ? 'Chăm sóc cá nhân'
+                            : 'Cơ sở đối tác';
 
                         return SizedBox(
                           width: 266,
@@ -698,9 +700,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                           runSpacing: 4,
                                           children: [
                                             _MiniChip(label: typeLabel),
-                                            const _MiniChip(
-                                              label: 'Bảo vệ Escrow',
-                                            ),
+                                            if (availMeta.acceptingBadgeLabel !=
+                                                null)
+                                              _MiniChip(
+                                                label: availMeta
+                                                    .acceptingBadgeLabel!,
+                                              )
+                                            else
+                                              const _MiniChip(
+                                                label: 'Bảo vệ Escrow',
+                                              ),
                                           ],
                                         ),
                                       ],

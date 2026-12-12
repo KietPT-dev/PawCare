@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import './styles.css'
 import { api, rowsOf } from './shared/api'
 import { dateTime } from './shared/format'
@@ -11,6 +11,7 @@ import { ChangePassword, ForgotPassword, ResetPassword } from './features/auth/A
 import Dashboard from './features/dashboard/Dashboard'
 import BookingsPage from './features/bookings/BookingsPage'
 import OperationsPage from './features/operations/OperationsPage'
+import { resolveProviderProfileMeta } from './features/operations/operationsModel'
 import WalletPage from './features/wallet/WalletPage'
 import ReportsPage from './features/reports/ReportsPage'
 import Notifications from './features/notifications/Notifications'
@@ -26,11 +27,23 @@ const storage = {
   profile: 'pawcareProviderProfile'
 }
 
-const menu = [
+const SHOP_MENU = [
   { key: 'dashboard', icon: <Icons.Dashboard size={18} />, label: 'Tổng quan' },
   { key: 'services', icon: <Icons.Services size={18} />, label: 'Dịch vụ' },
   { key: 'staff', icon: <Icons.Staff size={18} />, label: 'Nhân viên' },
   { key: 'schedules', icon: <Icons.Schedules size={18} />, label: 'Lịch làm việc' },
+  { key: 'bookings', icon: <Icons.Bookings size={18} />, label: 'Booking' },
+  { key: 'wallet', icon: <Icons.Wallet size={18} />, label: 'Ví doanh thu' },
+  { key: 'reports', icon: <Icons.Reports size={18} />, label: 'Báo cáo' },
+  { key: 'reviews', icon: <Icons.Reviews size={18} />, label: 'Đánh giá' },
+  { key: 'notifications', icon: <Icons.Bell size={18} />, label: 'Thông báo' },
+  { key: 'messages', icon: <Icons.Chat size={18} />, label: 'Tin nhắn' },
+]
+
+const INDIVIDUAL_MENU = [
+  { key: 'dashboard', icon: <Icons.Dashboard size={18} />, label: 'Tổng quan' },
+  { key: 'services', icon: <Icons.Services size={18} />, label: 'Dịch vụ' },
+  { key: 'availability', icon: <Icons.Schedules size={18} />, label: 'Lịch nhận khách' },
   { key: 'bookings', icon: <Icons.Bookings size={18} />, label: 'Booking' },
   { key: 'wallet', icon: <Icons.Wallet size={18} />, label: 'Ví doanh thu' },
   { key: 'reports', icon: <Icons.Reports size={18} />, label: 'Báo cáo' },
@@ -47,6 +60,7 @@ function App() {
   const [dashboard, setDashboard] = useState({})
   const [notice, setNotice] = useState('')
   const [account, setAccount] = useState(null)
+  const [providerProfile, setProviderProfile] = useState(null)
   const [authScreen, setAuthScreen] = useState(() => {
     if (window.location.pathname === '/reset-password') return 'reset'
     if (window.location.pathname === '/verify-email') return 'verify-email'
@@ -79,7 +93,15 @@ function App() {
     profile = JSON.parse(localStorage[storage.profile] || '{}')
   } catch (_) {}
 
-  const clinicName = profile.fullName || profile.name || profile.clinicName || 'PawCare Partner'
+  const providerMeta = useMemo(
+    () => resolveProviderProfileMeta(providerProfile),
+    [providerProfile]
+  )
+  const isIndividualProvider = providerMeta.providerType === 'INDIVIDUAL'
+  const menu = isIndividualProvider ? INDIVIDUAL_MENU : SHOP_MENU
+
+  const clinicName =
+    providerMeta.name || profile.fullName || profile.name || profile.clinicName || 'PawCare Partner'
   const clinicInitials = (clinicName.split(' ').map(w => w[0]).join('').slice(0, 2) || 'PC').toUpperCase()
 
   const logout = () => {
@@ -88,6 +110,7 @@ function App() {
     setToken('')
     setRefresh('')
     setAccount(null)
+    setProviderProfile(null)
     setBookings([])
     setDashboard({})
     setFocusBooking(null)
@@ -111,24 +134,35 @@ function App() {
     if (!token) return
     setSyncing(true)
     try {
-      const [b, d, , currentAccount] = await Promise.all([
+      const [b, d, , currentAccount, currentProvider] = await Promise.all([
         api('/bookings', {}, token),
         api('/provider/dashboard', {}, token),
         notifCenter.refreshNotifications({ silent: notifCenter.initialized }).catch(() => []),
-        api('/auth/me', {}, token).catch(() => null)
+        api('/auth/me', {}, token).catch(() => null),
+        api('/provider/me', {}, token).catch(() => null),
       ])
       setBookings(rowsOf(b))
       setDashboard(d)
       if (currentAccount) setAccount(currentAccount)
+      setProviderProfile(currentProvider)
       setNotice('')
       const now = new Date()
       setLastSyncTime(`${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`)
     } catch (e) {
+      setProviderProfile(null)
       setNotice(e.message)
     } finally {
       setSyncing(false)
     }
   }
+
+  useEffect(() => {
+    if (isIndividualProvider && (page === 'staff' || page === 'schedules')) {
+      setPage('availability')
+    } else if (providerMeta.providerType === 'SHOP' && page === 'availability') {
+      setPage('schedules')
+    }
+  }, [isIndividualProvider, providerMeta.providerType, page])
 
   useEffect(() => {
     const expired = () => {
@@ -318,7 +352,15 @@ function App() {
   }
 
   const content = {
-    dashboard: <Dashboard bookings={bookings} dashboard={dashboard} onNavigate={setPage} onRefresh={reload} />,
+    dashboard: (
+      <Dashboard
+        bookings={bookings}
+        dashboard={dashboard}
+        providerProfile={providerProfile}
+        onNavigate={setPage}
+        onRefresh={reload}
+      />
+    ),
     bookings: (
       <BookingsPage
         token={token}
@@ -330,9 +372,42 @@ function App() {
         }}
       />
     ),
-    services: <OperationsPage kind="services" token={token} />,
-    staff: <OperationsPage kind="staff" token={token} />,
-    schedules: <OperationsPage kind="schedules" token={token} />,
+    services: (
+      <OperationsPage
+        kind="services"
+        token={token}
+        providerProfile={providerProfile}
+        onProviderUpdated={setProviderProfile}
+        onNavigate={setPage}
+      />
+    ),
+    staff: (
+      <OperationsPage
+        kind="staff"
+        token={token}
+        providerProfile={providerProfile}
+        onProviderUpdated={setProviderProfile}
+        onNavigate={setPage}
+      />
+    ),
+    schedules: (
+      <OperationsPage
+        kind="schedules"
+        token={token}
+        providerProfile={providerProfile}
+        onProviderUpdated={setProviderProfile}
+        onNavigate={setPage}
+      />
+    ),
+    availability: (
+      <OperationsPage
+        kind="availability"
+        token={token}
+        providerProfile={providerProfile}
+        onProviderUpdated={setProviderProfile}
+        onNavigate={setPage}
+      />
+    ),
     wallet: <WalletPage token={token} />,
     reports: <ReportsPage token={token} />,
     notifications: (
@@ -393,7 +468,23 @@ function App() {
           <div className="clinic-info">
             <span className="clinic-name" title={clinicName}>{clinicName}</span>
             <span className="clinic-status">
-              <span className="status-dot-pulse" /> Đang hoạt động
+              <span
+                className="status-dot-pulse"
+                style={
+                  providerMeta.acceptingBookings !== true
+                    ? { backgroundColor: '#F59E0B', boxShadow: 'none' }
+                    : undefined
+                }
+              />{' '}
+              {providerMeta.acceptingBookings === null
+                ? 'Chưa xác định trạng thái'
+                : isIndividualProvider
+                ? providerMeta.acceptingBookings === false
+                  ? 'Cá nhân · Tạm đóng'
+                  : 'Cá nhân · Đang nhận khách'
+                : providerMeta.providerType === 'SHOP'
+                  ? 'Cơ sở · Đang hoạt động'
+                  : 'Đang hoạt động'}
             </span>
           </div>
         </div>

@@ -3,7 +3,12 @@
 export const API_BASE = import.meta.env.VITE_API_URL || '/api/v1'
 
 export class ApiError extends Error {
-  constructor(message, status = 0) { super(message); this.status = status }
+  constructor(message, status = 0, code = null, details = null) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.details = details
+  }
 }
 
 export async function api(path, options = {}, token) {
@@ -18,7 +23,14 @@ export async function api(path, options = {}, token) {
   }
   const body = await response.json().catch(() => ({}))
   if (response.status === 401) window.dispatchEvent(new Event('pawcare:unauthorized'))
-  if (!response.ok) throw new ApiError(body.error || `Lỗi ${response.status}`, response.status)
+  if (!response.ok) {
+    throw new ApiError(
+      body.error || body.message || `Lỗi ${response.status}`,
+      response.status,
+      body.code || null,
+      body
+    )
+  }
   return body
 }
 

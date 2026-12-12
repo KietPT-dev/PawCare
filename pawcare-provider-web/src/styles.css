@@ -5173,3 +5173,383 @@ main {
     padding: 16px 12px 36px;
   }
 }
+
+
+/* ==========================================================================
+   Weekly Recurring Availability & Individual Accepting Bookings
+   ========================================================================== */
+.weekly-info-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--teal-50);
+  border: 1px solid var(--teal-100);
+  border-radius: var(--radius-lg);
+  margin-bottom: 16px;
+}
+
+.weekly-info-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: rgba(13, 148, 136, 0.14);
+  color: var(--teal-700);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.weekly-info-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.weekly-info-text strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--teal-900);
+  margin-bottom: 2px;
+}
+
+.weekly-info-text p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--teal-800);
+  line-height: 1.45;
+}
+
+.accepting-bookings-panel {
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+}
+
+.accepting-bookings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.accepting-bookings-info {
+  flex: 1;
+  min-width: 220px;
+}
+
+.accepting-title-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.accepting-switch-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 10px 14px;
+  background: var(--slate-50);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.accepting-switch-caption {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+/* Accessible Pill Switch */
+.paw-switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--slate-300);
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  transition: background-color var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.paw-switch.paw-switch-lg {
+  width: 50px;
+  height: 28px;
+  padding: 3px;
+}
+
+.paw-switch.on {
+  background: var(--teal-600);
+}
+
+.paw-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.paw-switch-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: var(--shadow-xs);
+  transform: translateX(0);
+  transition: transform var(--transition-fast);
+}
+
+.paw-switch.paw-switch-lg .paw-switch-thumb {
+  width: 22px;
+  height: 22px;
+}
+
+.paw-switch.on .paw-switch-thumb {
+  transform: translateX(18px);
+}
+
+.paw-switch.paw-switch-lg.on .paw-switch-thumb {
+  transform: translateX(22px);
+}
+
+.weekly-staff-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.weekly-staff-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.weekly-staff-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.weekly-staff-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.weekly-staff-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weekly-days-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.weekly-day-row {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.weekly-day-row.is-off {
+  background: var(--slate-50);
+  border-style: dashed;
+}
+
+.weekly-day-label-col {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.weekly-day-pill {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  background: var(--teal-50);
+  color: var(--teal-700);
+  border: 1px solid var(--teal-100);
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.weekly-day-row.is-off .weekly-day-pill {
+  background: var(--slate-100);
+  color: var(--slate-500);
+  border-color: var(--slate-200);
+}
+
+.weekly-day-name {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.weekly-day-sub {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.weekly-intervals-col {
+  min-width: 0;
+}
+
+.weekly-empty-hint {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.weekly-interval-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.weekly-shift-card {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--slate-50);
+  max-width: 100%;
+}
+
+.weekly-shift-card.active {
+  background: #FFFFFF;
+  border-color: rgba(13, 148, 136, 0.35);
+}
+
+.weekly-shift-card.inactive {
+  opacity: 0.78;
+}
+
+.weekly-shift-time-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.weekly-shift-time {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.weekly-shift-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weekly-day-action-col {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.weekly-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--slate-50);
+  cursor: pointer;
+}
+
+.weekly-checkbox-row input[type="checkbox"] {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--teal-600);
+  flex-shrink: 0;
+}
+
+.weekly-checkbox-row strong {
+  display: block;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.weekly-checkbox-row span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.legacy-schedules-panel {
+  margin-top: 18px;
+  background: var(--slate-50);
+}
+
+.legacy-schedules-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+  .weekly-day-row {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .weekly-day-action-col {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 520px) {
+  .weekly-shift-card {
+    width: 100%;
+  }
+
+  .weekly-shift-controls {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .accepting-switch-box {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

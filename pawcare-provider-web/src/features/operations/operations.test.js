@@ -11,8 +11,12 @@ import {
   buildServiceFormValues,
   normalizeCategories,
   normalizeStaffList,
+  normalizeWeeklyShifts,
+  resolveProviderProfileMeta,
   resolveScheduleStaffLabel,
   resolveServiceCategoryLabel,
+  translateWeeklyApiError,
+  validateWeeklyShiftForm,
 } from './operationsModel'
 
 describe('Operations Category & Staff Model', () => {
@@ -107,18 +111,92 @@ describe('Operations Category & Staff Model', () => {
     expect(htmlFromNum).toContain('max-width:640px')
   })
 
-  it('renders OperationsPage (services, staff, schedules) and MessagesPage headers cleanly', () => {
+  it('renders OperationsPage (services, staff, SHOP weekly schedules, INDIVIDUAL availability & lock) and MessagesPage cleanly', () => {
     const svcHtml = renderToString(React.createElement(OperationsPage, { kind: 'services', token: 'tok' }))
     const staffHtml = renderToString(React.createElement(OperationsPage, { kind: 'staff', token: 'tok' }))
-    const schedHtml = renderToString(React.createElement(OperationsPage, { kind: 'schedules', token: 'tok' }))
+    const schedHtml = renderToString(
+      React.createElement(OperationsPage, {
+        kind: 'schedules',
+        token: 'tok',
+        providerProfile: { id: 1, provider_type: 'SHOP', status: 'APPROVED', accepting_bookings: 1 },
+      })
+    )
+    const indivAvailHtml = renderToString(
+      React.createElement(OperationsPage, {
+        kind: 'availability',
+        token: 'tok',
+        providerProfile: { id: 2, provider_type: 'INDIVIDUAL', status: 'APPROVED', accepting_bookings: 0 },
+      })
+    )
+    const indivLockedStaffHtml = renderToString(
+      React.createElement(OperationsPage, {
+        kind: 'staff',
+        token: 'tok',
+        providerProfile: { id: 2, provider_type: 'INDIVIDUAL', status: 'APPROVED', accepting_bookings: 1 },
+      })
+    )
     const msgHtml = renderToString(React.createElement(MessagesPage, { token: 'tok' }))
 
     expect(svcHtml).toContain('Dịch vụ &amp; Bảng giá')
     expect(svcHtml).toContain('Thêm dịch vụ mới')
     expect(staffHtml).toContain('Đội ngũ nhân viên')
-    expect(schedHtml).toContain('Lịch làm việc &amp; Ca trực')
-    expect(schedHtml).toContain('Tạo ca làm việc')
+    expect(schedHtml).toContain('Lịch làm việc định kỳ theo tuần')
+    expect(schedHtml).toContain('Thêm ca tuần')
+    expect(indivAvailHtml).toContain('Lịch nhận khách hằng tuần')
+    expect(indivAvailHtml).toContain('Trạng thái nhận đặt lịch')
+    expect(indivAvailHtml).toContain('Tạm đóng')
+    expect(indivLockedStaffHtml).toContain('Mục này dành riêng cho Provider loại Cơ sở (SHOP)')
     expect(msgHtml).toContain('Tin nhắn khách hàng')
+  })
+
+  it('validates weekly recurring shifts: allows multiple non-overlapping intervals per day and blocks overlaps', () => {
+    const existing = normalizeWeeklyShifts([
+      { id: 1, staff_id: 12, weekday: 1, start_time: '08:00:00', end_time: '12:00:00', is_active: 1 },
+      { id: 2, staff_id: 12, weekday: 1, start_time: '12:00:00', end_time: '13:00:00', is_active: 0 },
+    ])
+    expect(existing).toHaveLength(2)
+
+    // Second interval 13:00-17:00 on Monday for same staff is valid
+    const afternoon = validateWeeklyShiftForm(
+      { staffId: '12', weekday: '1', startTime: '13:00', endTime: '17:00', active: true },
+      { isShop: true, existingShifts: existing }
+    )
+    expect(afternoon.error).toBe('')
+    expect(afternoon.payload).toEqual({
+      staffId: 12,
+      weekday: 1,
+      startTime: '13:00',
+      endTime: '17:00',
+      active: true,
+    })
+
+    // Touching boundary 12:00-13:00 (where inactive shift #2 is disabled) is valid because [08:00,12:00) does not overlap [12:00,13:00)
+    const noon = validateWeeklyShiftForm(
+      { staffId: '12', weekday: '1', startTime: '12:00', endTime: '13:00', active: true },
+      { isShop: true, existingShifts: existing }
+    )
+    expect(noon.error).toBe('')
+
+    // Overlapping active shift 11:30-14:00 on Monday for staff 12 is blocked
+    const overlap = validateWeeklyShiftForm(
+      { staffId: '12', weekday: '1', startTime: '11:30', endTime: '14:00', active: true },
+      { isShop: true, existingShifts: existing }
+    )
+    expect(overlap.error).toContain('chồng lấn')
+
+    // Individual provider sends staffId: null
+    const indiv = validateWeeklyShiftForm(
+      { staffId: '', weekday: '5', startTime: '09:00', endTime: '18:00', active: true },
+      { isShop: false, existingShifts: [] }
+    )
+    expect(indiv.error).toBe('')
+    expect(indiv.payload.staffId).toBeNull()
+
+    // Provider profile metadata handles snake_case & camelCase booleans/ints
+    expect(resolveProviderProfileMeta({ provider_type: 'INDIVIDUAL', accepting_bookings: 0 }).acceptingBookings).toBe(false)
+    expect(resolveProviderProfileMeta({ providerType: 'SHOP', acceptingBookings: true }).acceptingBookings).toBe(true)
+    expect(translateWeeklyApiError({ status: 409, message: 'Weekly shifts overlap' })).toContain('chồng lấn')
+    expect(translateWeeklyApiError({ status: 404, message: 'Shift not found' })).toContain('thiết bị khác')
   })
 
   it('defines all CSS variables, button gaps, table scroll wrappers, and viewport breakpoints in styles.css', () => {
