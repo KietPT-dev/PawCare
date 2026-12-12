@@ -10,6 +10,7 @@ import '../../../core/widgets/provider_cover.dart';
 import '../../../core/widgets/ui.dart';
 import '../../chat/presentation/conversation_screen.dart';
 import '../../profile/presentation/address_location_screen.dart';
+import '../provider_availability_meta.dart';
 import 'discovery_state.dart';
 import 'provider_detail_screen.dart';
 
@@ -641,6 +642,7 @@ class _ProviderCard extends StatelessWidget {
         '${provider['service_area'] ?? provider['address'] ?? ''}'.trim();
     final displayArea =
         areaText.isEmpty ? 'Đang cập nhật khu vực' : areaText;
+    final availabilityMeta = ProviderAvailabilityMeta.fromMap(provider);
 
     return LiquidGlassCard(
       radius: 22,
@@ -756,6 +758,13 @@ class _ProviderCard extends StatelessWidget {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           _RatingBadge(rating: rating),
+                          if (availabilityMeta.typeBadgeLabel != null)
+                            _ServiceTag(
+                              label: availabilityMeta.typeBadgeLabel!,
+                              muted: true,
+                            ),
+                          if (availabilityMeta.acceptingBadgeLabel != null)
+                            _AcceptingStatusBadge(meta: availabilityMeta),
                           ...visibleTags.map((tag) => _ServiceTag(label: tag)),
                           if (extraTagCount > 0)
                             _ServiceTag(
@@ -974,4 +983,53 @@ class _StateMessage extends StatelessWidget {
           ],
         ),
       );
+}
+
+
+class _AcceptingStatusBadge extends StatelessWidget {
+  const _AcceptingStatusBadge({required this.meta});
+  final ProviderAvailabilityMeta meta;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final closed = meta.isClosed;
+    final fg = closed
+        ? (isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309))
+        : (isDark ? const Color(0xFF34D399) : const Color(0xFF047857));
+    final bg = closed
+        ? const Color(0xFFF59E0B).withValues(alpha: isDark ? 0.18 : 0.12)
+        : const Color(0xFF10B981).withValues(alpha: isDark ? 0.18 : 0.12);
+    final border = closed
+        ? const Color(0xFFF59E0B).withValues(alpha: isDark ? 0.36 : 0.26)
+        : const Color(0xFF10B981).withValues(alpha: isDark ? 0.36 : 0.26);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            meta.acceptingBadgeLabel ?? '',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

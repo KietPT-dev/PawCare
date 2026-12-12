@@ -7,9 +7,16 @@ import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 
 class PawCareApiException implements Exception {
-  PawCareApiException(this.message, [this.statusCode]);
+  PawCareApiException(
+    this.message, [
+    this.statusCode,
+    this.code,
+    this.details,
+  ]);
   final String message;
   final int? statusCode;
+  final String? code;
+  final Map<String, dynamic>? details;
   @override
   String toString() => message;
 }
@@ -214,6 +221,38 @@ class PawCareApi {
   Future<Map<String, dynamic>> walletTopUpStatus(int id) async =>
       Map<String, dynamic>.from(await get('/wallets/topups/$id') as Map);
 
+  Future<Map<String, dynamic>> bookingAvailability({
+    required int providerId,
+    required int serviceId,
+    required String date,
+    int? staffId,
+  }) async {
+    final query = <String, String>{
+      'serviceId': '$serviceId',
+      'date': date,
+      if (staffId != null) 'staffId': '$staffId',
+    };
+    final qs = Uri(queryParameters: query).query;
+    final raw = await get(
+      '/providers/$providerId/booking-availability?$qs',
+      authenticated: _accessToken != null && _accessToken!.trim().isNotEmpty,
+    );
+    if (raw is! Map) {
+      throw PawCareApiException('Dữ liệu trạng thái lịch không hợp lệ.');
+    }
+    return Map<String, dynamic>.from(raw);
+  }
+
+  Future<Map<String, dynamic>> rescheduleBooking({
+    required int bookingId,
+    required String bookingStart,
+  }) async =>
+      Map<String, dynamic>.from(
+        await put('/bookings/$bookingId/reschedule', {
+          'bookingStart': bookingStart,
+        }) as Map,
+      );
+
   Future<Map<String, dynamic>> disputeDetail(int complaintId) async =>
       Map<String, dynamic>.from(await get('/disputes/$complaintId') as Map);
 
@@ -394,12 +433,20 @@ class PawCareApi {
           ? <String, dynamic>{}
           : jsonDecode(response.body);
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        final message = decoded is Map
-            ? (decoded['error'] ??
-                decoded['message'] ??
+        final decodedMap =
+            decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+        final message = decodedMap != null
+            ? (decodedMap['error'] ??
+                decodedMap['message'] ??
                 'Không thể xử lý yêu cầu')
             : 'Không thể xử lý yêu cầu';
-        throw PawCareApiException(message.toString(), response.statusCode);
+        final code = decodedMap?['code']?.toString();
+        throw PawCareApiException(
+          message.toString(),
+          response.statusCode,
+          code,
+          decodedMap,
+        );
       }
       return PawCareApiResponse(data: decoded, headers: normalizedHeaders);
     } on PawCareApiException {

@@ -16,12 +16,15 @@ class AppFormatters {
   static String formatVnd(num? amount) => money(amount);
 
   static String formatBookingStatusVi(String status) => switch (status) {
-        'PENDING' || 'PENDING_PAYMENT' => 'Chờ thanh toán',
-        'PENDING_APPROVAL' => 'Chờ xác nhận',
+        'PENDING_PAYMENT' => 'Chờ thanh toán',
+        'PENDING_APPROVAL' || 'PENDING' => 'Chờ tiệm duyệt',
         'CONFIRMED' => 'Đã xác nhận',
         'CHECKED_IN' => 'Đã tiếp nhận bé',
         'IN_SERVICE' || 'IN_PROGRESS' => 'Đang chăm sóc',
+        'SERVICE_DONE' => 'Chờ bạn xác nhận',
         'COMPLETED' => 'Hoàn thành',
+        'EXPIRED' => 'Hết hạn giữ chỗ',
+        'REJECTED' => 'Tiệm từ chối',
         'CANCELLED' => 'Đã hủy',
         _ => status,
       };
@@ -29,11 +32,16 @@ class AppFormatters {
   static String replaceRawStatusInNotification(String text) {
     var result = text;
     for (final value in [
+      'PENDING_PAYMENT',
+      'PENDING_APPROVAL',
       'IN_SERVICE',
       'CHECKED_IN',
+      'SERVICE_DONE',
       'CONFIRMED',
       'COMPLETED',
-      'CANCELLED'
+      'EXPIRED',
+      'REJECTED',
+      'CANCELLED',
     ]) {
       result = result.replaceAll(value, formatBookingStatusVi(value));
     }
@@ -75,7 +83,11 @@ class AppFormatters {
             'Hoàn thành', Icons.verified_outlined, Color(0xFF059669)),
         'REFUNDED' => const StatusVisual(
             'Đã hoàn tiền', Icons.replay_outlined, Color(0xFF7C3AED)),
-        'CANCELLED' || 'REJECTED' => const StatusVisual(
+        'EXPIRED' => const StatusVisual(
+            'Hết hạn giữ chỗ', Icons.timer_off_outlined, Color(0xFF64748B)),
+        'REJECTED' => const StatusVisual(
+            'Tiệm từ chối', Icons.cancel_outlined, Color(0xFFDC2626)),
+        'CANCELLED' => const StatusVisual(
             'Đã hủy', Icons.cancel_outlined, Color(0xFFDC2626)),
         _ => StatusVisual(raw.replaceAll('_', ' '), Icons.info_outline,
             const Color(0xFF64748B)),

@@ -3,6 +3,7 @@ import { api, rowsOf } from '../../shared/api'
 import { money, dateTime } from '../../shared/format'
 import { Empty, ErrorState, Loading, Status, Modal } from '../../shared/ui'
 import { Icons } from '../../shared/icons'
+import WeeklyAvailabilityPanel from './WeeklyAvailabilityPanel'
 import {
   buildScheduleFormValues,
   buildServiceFormValues,
@@ -10,6 +11,7 @@ import {
   isRecordActive,
   normalizeCategories,
   normalizeStaffList,
+  resolveProviderProfileMeta,
   resolveScheduleStaffLabel,
   resolveServiceCategoryLabel,
 } from './operationsModel'
@@ -47,7 +49,68 @@ const SCHEDULE_STATUS_OPTIONS = [
   { value: 'BLOCKED', label: 'BLOCKED — Tạm khóa ca' },
 ]
 
-export default function OperationsPage({ kind, token }) {
+export default function OperationsPage({
+  kind,
+  token,
+  providerProfile = null,
+  onProviderUpdated,
+  onNavigate,
+}) {
+  const providerMeta = useMemo(
+    () => resolveProviderProfileMeta(providerProfile),
+    [providerProfile]
+  )
+  const isIndividual = providerMeta.providerType === 'INDIVIDUAL'
+
+  if (kind === 'availability') {
+    return (
+      <WeeklyAvailabilityPanel
+        mode="individual"
+        token={token}
+        providerProfile={providerProfile}
+        onProviderUpdated={onProviderUpdated}
+      />
+    )
+  }
+
+  if (isIndividual && (kind === 'staff' || kind === 'schedules')) {
+    return (
+      <div className="operations-page-container">
+        <section className="panel">
+          <Empty
+            icon={<Icons.Schedules size={40} />}
+            title="Mục này dành riêng cho Provider loại Cơ sở (SHOP)"
+            note="Tài khoản cá nhân không quản lý danh sách nhân viên riêng. Bạn có thể thiết lập khung giờ rảnh lặp hằng tuần và bật/tắt nhận khách tại mục Lịch nhận khách."
+            action={
+              onNavigate && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => onNavigate('availability')}
+                >
+                  <Icons.Schedules size={16} />
+                  <span>Mở Lịch nhận khách</span>
+                </button>
+              )
+            }
+          />
+        </section>
+      </div>
+    )
+  }
+
+  if (kind === 'schedules') {
+    return (
+      <WeeklyAvailabilityPanel
+        mode="shop"
+        token={token}
+        providerProfile={providerProfile}
+        onProviderUpdated={onProviderUpdated}
+        onOpenStaff={onNavigate ? () => onNavigate('staff') : undefined}
+      />
+    )
+  }
+
   const c = CONFIGS[kind] || CONFIGS.services
   const IconComponent = c.icon
 
@@ -283,16 +346,20 @@ export default function OperationsPage({ kind, token }) {
   }
 
   async function remove(id) {
-    if (
-      !window.confirm(
-        'Xác nhận xóa mục này? Dữ liệu bị xóa sẽ không thể khôi phục.'
-      )
-    ) {
+    const confirmText =
+      kind === 'staff'
+        ? 'Xác nhận ngừng hoạt động nhân viên này? Nhân viên sẽ không còn xuất hiện trong danh sách nhận lịch mới.'
+        : 'Xác nhận xóa mục này? Dữ liệu bị xóa sẽ không thể khôi phục.'
+    if (!window.confirm(confirmText)) {
       return
     }
     try {
       await api(`${c.path}/${id}`, { method: 'DELETE' }, token)
-      setSuccessMsg('Đã xóa thành công mục đã chọn!')
+      setSuccessMsg(
+        kind === 'staff'
+          ? 'Đã ngừng hoạt động nhân viên đã chọn!'
+          : 'Đã xóa thành công mục đã chọn!'
+      )
       setTimeout(() => setSuccessMsg(''), 4000)
       await load(true)
     } catch (e) {
@@ -552,9 +619,9 @@ export default function OperationsPage({ kind, token }) {
                 </div>
 
                 <div className="staff-skills-box">
-                  <span className="skills-label">Kỹ năng chuyên môn:</span>
+                  <span className="skills-label">Mô tả kỹ năng (tham khảo):</span>
                   <div className="skills-tags">
-                    {(skillList.length > 0 ? skillList : ['Chăm sóc thú cưng']).map(
+                    {(skillList.length > 0 ? skillList : ['Chưa nhập mô tả kỹ năng']).map(
                       (s, idx) => (
                         <span key={idx} className="skill-tag">
                           {s}
@@ -577,11 +644,11 @@ export default function OperationsPage({ kind, token }) {
                     type="button"
                     className="btn-ghost-danger btn-sm"
                     onClick={() => remove(x.id)}
-                    title="Xóa nhân viên"
-                    aria-label={`Xóa nhân viên ${displayName}`}
+                    title="Ngừng hoạt động nhân viên"
+                    aria-label={`Ngừng hoạt động nhân viên ${displayName}`}
                   >
                     <Icons.Trash size={14} />
-                    <span>Xóa</span>
+                    <span>Ngừng hoạt động</span>
                   </button>
                 </div>
               </article>
@@ -918,17 +985,20 @@ export default function OperationsPage({ kind, token }) {
 
                 <div className="form-group form-full">
                   <label className="form-label" htmlFor="staff-skills-input">
-                    Kỹ năng chuyên môn
+                    Mô tả kỹ năng (tham khảo)
                   </label>
                   <input
                     id="staff-skills-input"
                     name="skills"
                     type="text"
                     className="form-input"
-                    placeholder="VD: Grooming, Tắm sấy, Khám tổng quát"
+                    placeholder="VD: Grooming, Tắm sấy, Chăm sóc mèo"
                     value={formValues.skills || ''}
                     onChange={e => updateField('skills', e.target.value)}
                   />
+                  <span className="field-helper-note">
+                    Thông tin này dùng để giới thiệu nhân sự khi khách chọn người phụ trách; hệ thống chưa giới hạn nhân viên theo từng dịch vụ riêng biệt.
+                  </span>
                 </div>
               </div>
             )}
