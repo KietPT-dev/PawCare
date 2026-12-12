@@ -420,27 +420,31 @@ export default function Dashboard({ bookings = [], dashboard = {}, providerProfi
               <h3 className="panel-title">Tình trạng cơ sở & Escrow</h3>
               <p className="panel-subtitle">Chỉ số vận hành & quy chuẩn bảo vệ</p>
             </div>
-            <span className={`badge ${providerMeta.acceptingBookings === false ? 'badge-warning' : 'badge-success'}`}>
+            <span className={`badge ${providerMeta.acceptingBookings === true ? 'badge-success' : 'badge-warning'}`}>
               <span className="badge-dot" />
-              {providerMeta.acceptingBookings === false ? 'Tạm đóng nhận đơn' : 'Đang nhận khách'}
+              {providerMeta.acceptingBookings === true ? 'Đang nhận khách' : providerMeta.acceptingBookings === false ? 'Tạm đóng nhận đơn' : 'Chưa xác định'}
             </span>
           </div>
 
           <div className="clinic-status-card">
             <div className="status-item">
-              <div className={`status-icon ${providerMeta.acceptingBookings === false ? 'warning' : 'success'}`}>
-                <Icons.CheckCircle size={20} />
+              <div className={`status-icon ${providerMeta.acceptingBookings === true ? 'success' : 'warning'}`}>
+                {providerMeta.acceptingBookings === true ? <Icons.CheckCircle size={20} /> : <Icons.Clock size={20} />}
               </div>
               <div className="status-meta">
                 <strong>
-                  {providerMeta.acceptingBookings === false
+                  {providerMeta.acceptingBookings === null
+                    ? 'Chưa xác định trạng thái nhận khách'
+                    : providerMeta.acceptingBookings === false
                     ? 'Đang tạm đóng nhận booking mới'
                     : isIndividual
                       ? 'Đối tác cá nhân sẵn sàng nhận khách'
                       : 'Cơ sở sẵn sàng nhận khách'}
                 </strong>
                 <p>
-                  {providerMeta.acceptingBookings === false
+                  {providerMeta.acceptingBookings === null
+                    ? 'Không lấy được trạng thái nhận khách. Vui lòng làm mới để thử lại.'
+                    : providerMeta.acceptingBookings === false
                     ? 'Khách không thể đặt đơn mới lúc này; các booking đã có vẫn cần xử lý.'
                     : 'Hệ thống tự động đồng bộ lịch lặp hằng tuần và nhận đơn booking.'}
                 </p>

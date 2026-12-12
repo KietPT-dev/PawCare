@@ -144,11 +144,12 @@ function App() {
       setBookings(rowsOf(b))
       setDashboard(d)
       if (currentAccount) setAccount(currentAccount)
-      if (currentProvider) setProviderProfile(currentProvider)
+      setProviderProfile(currentProvider)
       setNotice('')
       const now = new Date()
       setLastSyncTime(`${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`)
     } catch (e) {
+      setProviderProfile(null)
       setNotice(e.message)
     } finally {
       setSyncing(false)
@@ -470,12 +471,14 @@ function App() {
               <span
                 className="status-dot-pulse"
                 style={
-                  providerMeta.acceptingBookings === false
+                  providerMeta.acceptingBookings !== true
                     ? { backgroundColor: '#F59E0B', boxShadow: 'none' }
                     : undefined
                 }
               />{' '}
-              {isIndividualProvider
+              {providerMeta.acceptingBookings === null
+                ? 'Chưa xác định trạng thái'
+                : isIndividualProvider
                 ? providerMeta.acceptingBookings === false
                   ? 'Cá nhân · Tạm đóng'
                   : 'Cá nhân · Đang nhận khách'

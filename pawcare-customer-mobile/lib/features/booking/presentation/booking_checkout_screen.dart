@@ -8,6 +8,7 @@ import '../../../core/network/pawcare_api.dart';
 import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_formatters.dart';
+import '../../../core/utils/booking_wallet_events.dart';
 import '../../../core/utils/vietnam_time.dart';
 import '../../../core/widgets/ui.dart';
 
@@ -86,10 +87,9 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
       _bookingId = int.tryParse('${widget.booking['id']}');
       _serverBookingStatus =
           '${widget.booking['status'] ?? 'PENDING_PAYMENT'}'.toUpperCase();
-      _paymentHoldExpiresAt =
-          (widget.booking['payment_hold_expires_at'] ??
-                  widget.booking['paymentHoldExpiresAt'])
-              ?.toString();
+      _paymentHoldExpiresAt = (widget.booking['payment_hold_expires_at'] ??
+              widget.booking['paymentHoldExpiresAt'])
+          ?.toString();
       _bootstrapExistingPendingBooking();
     }
   }
@@ -213,9 +213,9 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
       );
       final createdId = int.tryParse('${created['id']}') ?? 0;
       final payment = Map<String, dynamic>.from(created['payment'] as Map);
-      final holdExpires =
-          (created['paymentHoldExpiresAt'] ?? created['payment_hold_expires_at'])
-              ?.toString();
+      final holdExpires = (created['paymentHoldExpiresAt'] ??
+              created['payment_hold_expires_at'])
+          ?.toString();
 
       CustomerDataRefresh.instance.invalidate(const [
         CustomerResource.bookings,
@@ -309,18 +309,11 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
 
           for (final tx in txs) {
             if ('${tx['booking_id'] ?? tx['bookingId']}' != '$id') continue;
-            final txType = '${tx['type'] ?? ''}'.toUpperCase();
-            final desc = '${tx['description'] ?? ''}'.toLowerCase();
-            if (txType == 'DEPOSIT' &&
-                (desc.contains('late vietqr') ||
-                    desc.contains('additional vietqr') ||
-                    liveStatus == 'EXPIRED' ||
-                    liveStatus == 'CANCELLED')) {
+            if (BookingWalletEvents.isLateCredit(tx)) {
               lateCredited = true;
               lateAmt = _num(tx['amount']).abs();
             }
-            if (txType == 'ESCROW_RELEASE' &&
-                (liveStatus == 'REJECTED' || desc.contains('rejected'))) {
+            if (BookingWalletEvents.isEscrowRefund(tx)) {
               refunded = true;
               refundAmt = _num(tx['amount']).abs();
             }
@@ -464,8 +457,7 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
                     Navigator.pop(
                       context,
                       BookingCheckoutOutcome(
-                        action:
-                            BookingCheckoutAction.completedAwaitingApproval,
+                        action: BookingCheckoutAction.completedAwaitingApproval,
                         bookingId: _bookingId,
                       ),
                     );
@@ -730,8 +722,8 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
         _paymentHoldExpiresAt!.isNotEmpty &&
         VietnamTime.isHoldExpired(_paymentHoldExpiresAt);
 
-    final isExpiredOrCancelled =
-        _serverBookingStatus == 'EXPIRED' || _serverBookingStatus == 'CANCELLED';
+    final isExpiredOrCancelled = _serverBookingStatus == 'EXPIRED' ||
+        _serverBookingStatus == 'CANCELLED';
     final isRejected = _serverBookingStatus == 'REJECTED';
     final isTransitionSyncing =
         _serverBookingStatus == 'PENDING_PAYMENT' && clockReachedZero;
@@ -809,7 +801,6 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
             ),
           ),
           const SizedBox(height: 16),
-
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -861,7 +852,6 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
                   ),
           ),
           const SizedBox(height: 16),
-
           LiquidGlassCard(
             radius: 20,
             padding: const EdgeInsets.all(16),
@@ -886,7 +876,6 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
             ),
           ),
           const SizedBox(height: 14),
-
           if (_syncError != null) ...[
             Container(
               padding: const EdgeInsets.all(12),
@@ -906,7 +895,6 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
             ),
             const SizedBox(height: 10),
           ],
-
           Text(
             'Sau khi máy chủ xác nhận thanh toán đúng hạn, đơn sẽ chuyển sang trạng thái Chờ Provider duyệt. Nếu tiền đến sau khi đơn đã hết hạn 15 phút, khoản tiền sẽ được cộng vào Ví PawCare và đơn cũ không tự khôi phục.',
             textAlign: TextAlign.center,
@@ -917,7 +905,6 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
             ),
           ),
           const SizedBox(height: 12),
-
           Center(
             child: TextButton.icon(
               onPressed: _checking ? null : _syncServerBookingAndLedger,
@@ -1032,7 +1019,8 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: AppColors.teal.withValues(alpha: isDark ? 0.18 : 0.10),
+                    color:
+                        AppColors.teal.withValues(alpha: isDark ? 0.18 : 0.10),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
                       color: AppColors.teal.withValues(alpha: 0.35),
@@ -1098,6 +1086,14 @@ class _BookingCheckoutScreenState extends State<BookingCheckoutScreen>
                           : const Color(0xFF475569),
                     ),
                   ),
+                ),
+              ],
+              if (_refundDetected) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'Đã hoàn ${AppFormatters.money(_refundAmount ?? _amount)} từ Escrow về Ví PawCare.',
+                  style: const TextStyle(
+                      color: AppColors.teal, fontWeight: FontWeight.w700),
                 ),
               ],
               const SizedBox(height: 20),

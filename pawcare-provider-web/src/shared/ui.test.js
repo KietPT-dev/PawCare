@@ -15,6 +15,13 @@ import Register, { validateRegisterForm, passwordIsValid } from '../features/aut
 import VerifyEmail, { normalizeVerificationCode } from '../features/auth/VerifyEmail'
 
 describe('UI Components Render Tests', () => {
+  it('shows receiving status only when the provider status is known', () => {
+    const render = providerProfile => renderToString(React.createElement(Dashboard, { providerProfile, onNavigate: () => {} }))
+    expect(render(null)).toContain('Chưa xác định trạng thái nhận khách')
+    expect(render(null)).not.toContain('Đang nhận khách')
+    expect(render({ provider_type: 'INDIVIDUAL', accepting_bookings: false })).toContain('Tạm đóng nhận đơn')
+    expect(render({ provider_type: 'INDIVIDUAL', accepting_bookings: true })).toContain('Đang nhận khách')
+  })
   it('renders Metric with object trend without throwing Objects are not valid as React child error', () => {
     const html = renderToString(
       React.createElement(Metric, {

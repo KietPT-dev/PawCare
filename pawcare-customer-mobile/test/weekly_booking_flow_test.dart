@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:pawcare_customer_mobile/core/network/pawcare_api.dart';
 import 'package:pawcare_customer_mobile/core/theme/app_theme.dart';
 import 'package:pawcare_customer_mobile/core/utils/vietnam_time.dart';
+import 'package:pawcare_customer_mobile/core/utils/booking_wallet_events.dart';
 import 'package:pawcare_customer_mobile/features/activity/presentation/booking_detail_screen.dart';
 import 'package:pawcare_customer_mobile/features/booking/presentation/booking_checkout_screen.dart';
 import 'package:pawcare_customer_mobile/features/booking/presentation/booking_screen.dart';
@@ -22,6 +23,94 @@ http.Response _json(Object body, [int status = 200]) => http.Response.bytes(
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  test(
+      'classifies on-time deposits, late deposits, extra transfers and refunds separately',
+      () {
+    expect(
+        BookingWalletEvents.isLateCredit({
+          'type': 'DEPOSIT',
+          'amount': 50000,
+          'description': 'VietQR bank deposit TX for PAW1'
+        }),
+        isFalse);
+    expect(
+        BookingWalletEvents.isLateCredit({
+          'type': 'DEPOSIT',
+          'amount': 50000,
+          'description': 'Late VietQR payment credited to wallet for booking #1'
+        }),
+        isTrue);
+    expect(
+        BookingWalletEvents.isLateCredit({
+          'type': 'DEPOSIT',
+          'amount': 50000,
+          'description': 'Additional VietQR transfer credited to wallet: TX'
+        }),
+        isFalse);
+    expect(
+        BookingWalletEvents.isEscrowRefund({
+          'type': 'ESCROW_RELEASE',
+          'amount': 50000,
+          'description': 'Escrow released: customer cancelled booking'
+        }),
+        isTrue);
+    expect(
+        BookingWalletEvents.isEscrowRefund({
+          'type': 'ESCROW_RELEASE',
+          'amount': -50000,
+          'description': 'Escrow released: customer cancelled booking'
+        }),
+        isFalse);
+  });
+
+  testWidgets(
+      'cancelled booking shows escrow refund without calling on-time payment late',
+      (tester) async {
+    final api = PawCareApi(
+        baseUrl: 'http://pawcare.test/api/v1',
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/bookings')) {
+            return _json([
+              {
+                'id': 888,
+                'provider_id': 10,
+                'service_id': 7,
+                'provider_name': 'Spa',
+                'service_name': 'Tắm',
+                'booking_start': '2026-12-22T09:00:00',
+                'estimated_price': 50000,
+                'status': 'CANCELLED'
+              }
+            ]);
+          }
+          if (request.url.path.endsWith('/wallets/me/transactions')) {
+            return _json([
+              {
+                'booking_id': 888,
+                'type': 'DEPOSIT',
+                'amount': 50000,
+                'description': 'VietQR bank deposit TX for PAW1'
+              },
+              {
+                'booking_id': 888,
+                'type': 'ESCROW_RELEASE',
+                'amount': 50000,
+                'description': 'Escrow released: customer cancelled booking'
+              },
+            ]);
+          }
+          return _json({});
+        }))
+      ..useToken('tok');
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(),
+        home: BookingDetailScreen(api: api, bookingId: 888)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Đã hoàn'), findsWidgets);
+    expect(find.textContaining('Khoản chuyển khoản đến muộn'), findsNothing);
   });
 
   test('VietnamTime parses server Asia/Ho_Chi_Minh local datetimes accurately',
@@ -162,7 +251,8 @@ void main() {
         if (request.url.path.endsWith('/wallets/me')) {
           return _json({'availableBalance': 500000, 'lockedBalance': 0});
         }
-        if (request.method == 'POST' && request.url.path.endsWith('/bookings')) {
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/bookings')) {
           postCount++;
           submittedBookingBody =
               Map<String, dynamic>.from(jsonDecode(request.body) as Map);
@@ -200,7 +290,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Advance from Step 0 (service & pet) to Step 1 (staff & slot)
-    await tester.tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
+    await tester
+        .tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
     await tester.pumpAndSettle();
 
     // Must prompt to select staff before slots appear; continue is disabled
@@ -231,15 +322,18 @@ void main() {
     expect(find.byKey(const ValueKey('booking-slot-10:30')), findsOneWidget);
 
     // Select 09:00 and proceed to confirm -> checkout
-    await tester.ensureVisible(find.byKey(const ValueKey('booking-slot-09:00')));
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('booking-slot-09:00')));
     await tester.tap(find.byKey(const ValueKey('booking-slot-09:00')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
+    await tester
+        .tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
     await tester.pumpAndSettle();
     expect(find.text('Nguyễn Minh Anh'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
+    await tester
+        .tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
     await tester.pumpAndSettle();
 
     // Attempt payment #1 -> server returns 409 SLOT_TAKEN -> redirected back to Step 1 with 09:00 removed!
@@ -247,7 +341,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(submittedBookingBody?['staffId'], 12);
-    expect(find.textContaining('vừa được khách khác đặt trước'), findsOneWidget);
+    expect(
+        find.textContaining('vừa được khách khác đặt trước'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('booking-slot-10:30')),
       120,
@@ -257,8 +352,7 @@ void main() {
     expect(find.byKey(const ValueKey('booking-slot-10:30')), findsOneWidget);
   });
 
-  testWidgets(
-      'INDIVIDUAL BookingScreen hides staff selector and omits staffId',
+  testWidgets('INDIVIDUAL BookingScreen hides staff selector and omits staffId',
       (tester) async {
     Map<String, dynamic>? submittedBody;
     final api = PawCareApi(
@@ -296,7 +390,8 @@ void main() {
         if (request.url.path.endsWith('/wallets/me')) {
           return _json({'availableBalance': 400000, 'lockedBalance': 0});
         }
-        if (request.method == 'POST' && request.url.path.endsWith('/bookings')) {
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/bookings')) {
           submittedBody =
               Map<String, dynamic>.from(jsonDecode(request.body) as Map);
           return _json({
@@ -324,7 +419,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
+    await tester
+        .tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
     await tester.pumpAndSettle();
 
     expect(find.text('Nhân viên phụ trách'), findsNothing);
@@ -332,9 +428,11 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('booking-slot-15:00')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
+    await tester
+        .tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
+    await tester
+        .tap(find.byKey(const ValueKey('booking-primary-continue-btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('checkout-submit-btn')));
     await tester.pumpAndSettle();

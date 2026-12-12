@@ -5,6 +5,7 @@ import '../../../core/state/customer_data_refresh.dart';
 import '../../../core/network/pawcare_api.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_formatters.dart';
+import '../../../core/utils/booking_wallet_events.dart';
 import '../../../core/utils/vietnam_time.dart';
 import '../../../core/widgets/ui.dart';
 import '../../booking/presentation/booking_checkout_screen.dart';
@@ -106,19 +107,13 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
               '${widget.bookingId}') {
             continue;
           }
-          final txType = '${tx['type'] ?? ''}'.toUpperCase();
-          final desc = '${tx['description'] ?? ''}'.toLowerCase();
           final rawAmt = tx['amount'];
-          final amt = (rawAmt is num
-                  ? rawAmt
-                  : num.tryParse('${rawAmt ?? 0}') ?? 0)
-              .abs();
-          if (txType == 'DEPOSIT' &&
-              (desc.contains('late vietqr') ||
-                  desc.contains('additional vietqr') ||
-                  status == 'EXPIRED')) {
+          final amt =
+              (rawAmt is num ? rawAmt : num.tryParse('${rawAmt ?? 0}') ?? 0)
+                  .abs();
+          if (BookingWalletEvents.isLateCredit(tx)) {
             _lateWalletCreditAmount = amt;
-          } else if (txType == 'ESCROW_RELEASE') {
+          } else if (BookingWalletEvents.isEscrowRefund(tx)) {
             _escrowRefundAmount = amt;
           }
         }
@@ -413,7 +408,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
       return false;
     }
     final dStatus = '${d['status'] ?? ''}'.toUpperCase();
-    final hasThread = d['messages'] is List && (d['messages'] as List).isNotEmpty;
+    final hasThread =
+        d['messages'] is List && (d['messages'] as List).isNotEmpty;
     if (status == 'SYSTEM_REVIEW') {
       return true;
     }
@@ -777,8 +773,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 12, vertical: 10),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF59E0B).withValues(
-                                      alpha: isDark ? .18 : .10),
+                                  color: const Color(0xFFF59E0B)
+                                      .withValues(alpha: isDark ? .18 : .10),
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
                                     color: const Color(0xFFF59E0B)
@@ -875,10 +871,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Icon(
-                                    Icons.account_balance_wallet_rounded,
-                                    size: 18,
-                                    color: AppColors.teal),
+                                const Icon(Icons.account_balance_wallet_rounded,
+                                    size: 18, color: AppColors.teal),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
@@ -902,7 +896,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
                               color: isDark
-                                  ? const Color(0xFF334155).withValues(alpha: .45)
+                                  ? const Color(0xFF334155)
+                                      .withValues(alpha: .45)
                                   : const Color(0xFFF1F5F9),
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -1291,7 +1286,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen>
                   ],
 
                   // Nút Đặt lại khung giờ khác khi đơn EXPIRED / REJECTED / CANCELLED
-                  if ({'EXPIRED', 'REJECTED', 'CANCELLED'}.contains(status)) ...[
+                  if ({'EXPIRED', 'REJECTED', 'CANCELLED'}
+                      .contains(status)) ...[
                     const SizedBox(height: 16),
                     SizedBox(
                       height: 50,
@@ -1455,7 +1451,8 @@ class _RescheduleSlotSheetState extends State<_RescheduleSlotSheet> {
       );
       if (!mounted) return;
       final accepting = res['acceptingBookings'];
-      final isClosed = accepting == false || accepting == 0 || '$accepting' == '0';
+      final isClosed =
+          accepting == false || accepting == 0 || '$accepting' == '0';
       final rawSlots = res['slots'];
       final list = rawSlots is List
           ? rawSlots.map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
